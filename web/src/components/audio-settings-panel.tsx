@@ -130,7 +130,7 @@ export function AudioSettingsPanel({ config, referenceAudioLabels, references = 
                                     </option>
                                 ))}
                             </datalist>
-                            <Radio.Group aria-label="常用音色" value={voice} onChange={(event) => selectVoice(event.target.value)} options={currentVoice} className="flex flex-wrap gap-2" />
+                            <Radio.Group aria-label="常用音色" value={voice} onChange={(event) => selectVoice(event.target.value)} options={currentVoice} className="media-option-radios flex flex-wrap gap-2" />
                         </>
                     )}
                 </fieldset>
@@ -138,7 +138,7 @@ export function AudioSettingsPanel({ config, referenceAudioLabels, references = 
                     <legend className="mb-2 text-xs" style={{ color: theme.node.muted }}>
                         音频格式
                     </legend>
-                    <Radio.Group aria-label="音频格式" value={format} options={formats} onChange={(event) => onConfigChange("audioFormat", event.target.value)} className="flex flex-wrap gap-2" />
+                    <Radio.Group aria-label="音频格式" value={format} options={formats} onChange={(event) => onConfigChange("audioFormat", event.target.value)} className="media-option-radios flex flex-wrap gap-2" />
                 </fieldset>
                 <fieldset className="space-y-2">
                     <legend className="mb-2 text-xs" style={{ color: theme.node.muted }}>
@@ -172,7 +172,7 @@ export function AudioSettingsPanel({ config, referenceAudioLabels, references = 
                 </fieldset>
                 {evoLinkSeed ? (
                     <p className="text-xs leading-5" style={{ color: theme.node.muted }}>
-                        在画布连接参考音频，提示词写清要说的台词与语气。第 1 段参考音频在提示词中写作 @audio1；未写时影策会自动补上。当前插件仅支持参考音频，不支持参考图片。
+                        在画布连接参考音频，提示词写清要说的台词与语气。第 1 段参考音频在提示词中写作 @audio1；未写时造境会自动补上。当前插件仅支持参考音频，不支持参考图片。
                     </p>
                 ) : qwenAudio ? (
                     <label className="flex flex-col gap-2 text-xs" style={{ color: theme.node.muted }}>
