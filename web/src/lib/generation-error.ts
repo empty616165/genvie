@@ -17,6 +17,8 @@ const BROWSER_CAPABILITY_ERROR_MESSAGE = "当前访问地址（HTTP）限制了�
 const MODEL_CAPABILITY_ERROR_MESSAGE = "所选模型不支持当前生成方式或输入，请切换模型或调整输入后重试。";
 const MODEL_PARAMETER_ERROR_MESSAGE = "当前模型不支持这组参数或参考素材，请调整输入或切换模型后重试。";
 const MODEL_SERVICE_ERROR_MESSAGE = "模型服务处理失败，请稍后重试或换用其他模型。";
+const RESULT_DOWNLOAD_ERROR_MESSAGE = "生成结果下载失败，请从原任务重新获取；系统不会重新生成或重复扣费。";
+const RESULT_DOWNLOAD_ERROR_PATTERN = /(?:声明式协议)?(?:媒体)?结果下载失败/i;
 
 const REASON_MESSAGES: Record<string, string> = {
     model_price_not_configured: "当前模型暂未配置价格，请换用其他模型或联系管理员。",
@@ -81,6 +83,7 @@ export function generationErrorMessage(error: unknown) {
     }
     const raw = sanitizeUserVisibleError(original);
     if (isContentModerationError(raw)) return contentModerationMessage(raw);
+    if (isGenerationResultDownloadError(raw)) return RESULT_DOWNLOAD_ERROR_MESSAGE;
 
     const reason = structuredErrorReason(error);
     if (reason === "model_capability_not_supported") return MODEL_CAPABILITY_ERROR_MESSAGE;
@@ -107,6 +110,10 @@ export function generationErrorMessage(error: unknown) {
     if (isBrowserCapabilityFailure(displayMessage)) return BROWSER_CAPABILITY_ERROR_MESSAGE;
     if (isTechnicalProviderMessage(displayMessage)) return MODEL_SERVICE_ERROR_MESSAGE;
     return displayMessage || DEFAULT_GENERATION_ERROR_MESSAGE;
+}
+
+export function isGenerationResultDownloadError(value: unknown) {
+    return RESULT_DOWNLOAD_ERROR_PATTERN.test(rawGenerationError(value));
 }
 
 // 识别浏览器本地能力缺失。这类文案由 JS 运行时抛出，与模型渠道无关；

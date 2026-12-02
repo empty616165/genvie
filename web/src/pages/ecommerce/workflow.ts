@@ -5,7 +5,7 @@ import { parseBackendGenerationResult, prepareBackendGenerationTask } from "@/se
 import { quoteModel } from "@/services/api/logical-models";
 import { resourceStorageKey } from "@/services/api/resources";
 import { createWorkbenchTask } from "@/services/api/workbench";
-import { createEcommerceProject, getEcommerceSkillPrompt, normalizeEcommerceReferenceGroups, saveEcommerceProject, type EcommerceDraft, type EcommercePlan, type EcommerceProject } from "@/services/api/ecommerce";
+import { createEcommerceProject, getEcommerceSkillPrompt, normalizeEcommerceReferenceGroups, saveEcommerceProject, type EcommerceDraft, type EcommercePlan, type EcommerceProject, type EcommerceReference } from "@/services/api/ecommerce";
 import { logicalModelIDForConfig, modelOptionName, resolveModelChannel, type AiConfig } from "@/stores/use-config-store";
 import { plannerPrompt, parsePlannerOutput, assertCommercePlanCurrent, groundCommerceClaims, assertCommerceDetailRhythm } from "./planner";
 import { commerceDisplayDirective } from "./display-slots";
@@ -88,9 +88,9 @@ export function commerceImageParameters(profile: ImageCapabilityConfig, ratio: s
     return { size: String(normalized.size || ratio), quality: normalized.quality, imageResolution: normalized.imageResolution, count: 1 };
 }
 
-export function commerceImagePrompt(draft: EcommerceDraft, image: EcommercePlan["images"][number], productSummary = "", visualStrategy = "", parameters?: Pick<CommerceImageParameters, "size">) {
+export function commerceImagePrompt(draft: EcommerceDraft, image: EcommercePlan["images"][number], productSummary = "", visualStrategy = "", parameters?: Pick<CommerceImageParameters, "size">, references: EcommerceReference[] = []) {
     if (!image.manualPrompt && commerceAllowsText(draft, image.imageType)) assertCommerceConsumerCopy(image.copy || "");
-    const prompt = baseCommerceImagePrompt(draft, image, productSummary, visualStrategy);
+    const prompt = baseCommerceImagePrompt(draft, image, productSummary, visualStrategy, commerceReferenceImageManifest(references));
     const reference = commerceReferenceImageInstruction(draft, image);
     const extended = Boolean(parameters?.size && parameters.size !== image.ratio);
     const fullBleed = `【画幅】按 ${extended ? "本次生成尺寸" : image.ratio} 原生构图，full bleed edge-to-edge artwork，场景与背景连续延伸到四条边。禁止上下黑条、白条、letterbox、pillarbox、相框、胶片边框；不能把横向海报缩进竖向画幅。商品参考图即使是多视角拼贴说明板，也只提取商品身份，不复制原板的分格、边框、文字布局。`;
@@ -118,6 +118,24 @@ export function commerceTallCanvasSafeArea(_ratio: string) {
 export const commerceTextWhitelistRule =
     "【文字白名单·硬性】画面里只允许出现上面列出的文案原文，以及商品本身印刷或压印的文字（Logo、刻度、包装原文）；不得新增任何其他文字、数字、卖点词、标签字、英文装饰字或编号。本张分镜、版式或提示词里要求的标签位、卖点词、胶囊、徽章、气泡或卡片若在上面的文案里没有对应内容，就保持空白、删去，或只做无字的纯图形（图标、色块、线条），绝不自行补写。";
 
+const commerceReferenceRoleRules: Record<EcommerceReference["role"], string> = {
+    primary: "商品主图，商品身份的最高优先级来源，必须保留可见外形、比例、颜色、材质、Logo 与结构",
+    detail: "同一商品的细节图，只补充可见纹理、接口和结构，不得替换商品主体",
+    sku: "当前 SKU 的商品图，只约束对应颜色、规格和包装状态",
+    package: "商品包装参考，只约束包装外观与真实印刷文字",
+    logo: "商品 Logo 参考，只约束真实标识的形状、颜色和位置",
+    model: "模特形象参考，只约束人物形象，不改变商品身份",
+    style: "版式与风格参考，只提供构图、比例、配色、光线和信息层级，不是当前商品，不得复制其中的商品、品牌或文案",
+    competitor: "竞品版式与风格参考，只提供抽象布局和视觉语言，不是当前商品，不得复制其商品、品牌、参数或文案",
+};
+
+/** The manifest must describe the same attached image order the task sends. */
+export function commerceReferenceImageManifest(references: EcommerceReference[]) {
+    if (!references.length) return "";
+    const ordered = references.map((reference, index) => `图片${index + 1}（${commerceReferenceRoleRules[reference.role]}）`).join("；");
+    return `【参考图顺序与优先级·硬性】随请求附带的图片顺序固定为：${ordered}。商品身份只取商品类参考图，风格/竞品图不得替换当前商品。若文字描述与商品图冲突，以商品图中可见的外形、比例、颜色、材质、Logo 和结构为准；看不清的细节不得编造。`;
+}
+
 function commerceImageTextBlock(draft: EcommerceDraft, image: EcommercePlan["images"][number]) {
     if (!commerceAllowsText(draft, image.imageType)) return "【画面文字】无文字模式：不添加标题、说明、图标标签或装饰字，仅保留商品本身真实 Logo 和包装原文。";
     if (!(image.copy || "").trim()) return "【画面文字】不添加新文字。";
@@ -126,7 +144,7 @@ function commerceImageTextBlock(draft: EcommerceDraft, image: EcommercePlan["ima
     return `【画面文字】把以下已审阅文案作为成品排版，逐字保留，不改写、不增写主张：\n${image.copy}${layout}\n排版：文字的位置、阅读顺序与组件形式按${component ? "本张版式和" : ""}【本张分镜】的构图执行；组件只从【本套美术系统】定义的 UI 套件中选用（例如该套规定的气泡、卡片、编号列表、手写批注、贴纸、便签或角标），不套用与本张版式无关的固定模板。第一行通常是本张主标题，用本套标题字体形成最强层级；“卖点｜说明”格式的行是一组信息，前半句做粗体短卖点、后半句做常规说明，用同一种组件呈现，不画出“｜”符号；末行若是标语，作为收束信息放在本张版式指定的位置。图标与标注只对应真实可见或已确认的信息，并与商品品类相符。文字清晰完整、无错字，与商品互相避让。\n${commerceTextWhitelistRule}`;
 }
 
-function baseCommerceImagePrompt(draft: EcommerceDraft, image: EcommercePlan["images"][number], productSummary = "", visualStrategy = "") {
+function baseCommerceImagePrompt(draft: EcommerceDraft, image: EcommercePlan["images"][number], productSummary = "", visualStrategy = "", referenceManifest = "") {
     const sku = draft.skus.find((item) => item.id === image.skuId);
     const imageDraft = { ...draft, imageType: image.imageType };
     const viewpoint =
@@ -149,6 +167,7 @@ function baseCommerceImagePrompt(draft: EcommerceDraft, image: EcommercePlan["im
     if (image.manualPrompt)
         return [
             image.prompt,
+            referenceManifest,
             `【全局创作设置】\n${commerceCreativeBrief(imageDraft)}`,
             typeConstraint,
             // A hand-edited prompt owns composition and tone, but a listing main image stays compliant.
@@ -181,6 +200,7 @@ function baseCommerceImagePrompt(draft: EcommerceDraft, image: EcommercePlan["im
     return [
         commerceDisplayDirective(draft, image),
         image.prompt,
+        referenceManifest,
         commerceProductReshoot(listingMain ? "white" : image.imageType),
         style ? `【本套美术系统】所有图片共同执行的配色、布景、光线、字体与图形规则：${style}` : "",
         `【本张分镜】\n${shot}`,
@@ -236,8 +256,14 @@ export async function prepareCommercePlanningPayload(draft: EcommerceDraft, maxI
 
 function commerceGenerationBaseReferences(draft: EcommerceDraft) {
     const refs = activeCommerceReferences(draft);
-    if (draft.referenceMode !== "detail") return refs;
-    return normalizeEcommerceReferenceGroups(draft).references.filter((ref) => ref.role !== "model" || draft.modelEnabled);
+    if (draft.referenceMode !== "detail") return primaryReferenceFirst(refs);
+    return primaryReferenceFirst(normalizeEcommerceReferenceGroups(draft).references.filter((ref) => ref.role !== "model" || draft.modelEnabled));
+}
+
+function primaryReferenceFirst(references: EcommerceReference[]) {
+    const primary = references.findIndex((reference) => reference.role === "primary");
+    if (primary <= 0) return references;
+    return [references[primary]!, ...references.slice(0, primary), ...references.slice(primary + 1)];
 }
 
 export function commerceImageReferences(draft: EcommerceDraft, image: EcommercePlan["images"][number], index: number, clone: boolean) {
@@ -248,9 +274,9 @@ export function commerceImageReferences(draft: EcommerceDraft, image: EcommerceP
     if (clone) {
         const template = commerceLayoutReferences(draft).filter((ref) => ref.role === "style")[index];
         if (!template) throw new Error(`第 ${index + 1} 张缺少版式模板`);
-        return [...draft.references.filter((ref) => ref.role === "primary" || (ref.role === "model" && commerceImageUsesModel(draft, image))), template];
+        return [...primaryReferenceFirst(draft.references.filter((ref) => ref.role === "primary" || (ref.role === "model" && commerceImageUsesModel(draft, image)))), template];
     }
-    return activeCommerceReferences(draft).filter((ref) => (ref.role !== "sku" || ref.resourceId === draft.skus.find((sku) => sku.id === image.skuId)?.resourceId) && (ref.role !== "model" || commerceImageUsesModel(draft, image)));
+    return primaryReferenceFirst(activeCommerceReferences(draft).filter((ref) => (ref.role !== "sku" || ref.resourceId === draft.skus.find((sku) => sku.id === image.skuId)?.resourceId) && (ref.role !== "model" || commerceImageUsesModel(draft, image))));
 }
 
 export function commerceImageUsesModel(draft: EcommerceDraft, image: EcommercePlan["images"][number]) {
@@ -382,7 +408,7 @@ export async function submitCommerceImages(config: Config, draft: EcommerceDraft
                         ? await queryGenerationTask(priorTaskId)
                         : await createWorkbenchTask({
                               kind: "image",
-                              prompt: commerceImagePrompt(draft, image, plan.productSummary, plan.visualStrategy, parameters),
+                              prompt: commerceImagePrompt(draft, image, plan.productSummary, plan.visualStrategy, parameters, refs),
                               model: modelOptionName(image.imageModel),
                               ...(logicalModelIDForConfig({ ...config, model: image.imageModel }) ? { logicalModelId: logicalModelIDForConfig({ ...config, model: image.imageModel }) } : { channelId: resolveModelChannel(config, image.imageModel).id }),
                               parameters,

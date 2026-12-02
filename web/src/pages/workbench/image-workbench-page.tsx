@@ -754,7 +754,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         return slots.find(fits) || null;
     };
 
-    const appendReferences = (items: Array<{ kind: MediaKind; name: string; previewUrl: string; resourceId?: string; file?: File }>, preferredSlotKey?: string) => {
+    const appendReferences = (items: Array<{ kind: MediaKind; name: string; previewUrl: string; resourceId?: string; file?: File }>, preferredSlotKey?: string, preferredRole?: WorkbenchReference["role"]) => {
         const slots = tool?.inputContract?.slots || [];
         const accepted: Array<{ reference: WorkbenchReference; file?: File }> = [];
         const rejected = new Set<string>();
@@ -784,7 +784,8 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
                     continue;
                 }
             }
-            const role = kind === "video" && item.kind === "image" ? defaultVideoRole(slot, [...referencesRef.current, ...pending]) : "reference";
+            const existing = [...referencesRef.current, ...pending];
+            const role = kind === "video" && item.kind === "image" ? (preferredRole && preferredRole !== "reference" && !existing.some((entry) => entry.role === preferredRole) ? preferredRole : defaultVideoRole(slot, existing)) : "reference";
             accepted.push({
                 file: item.file,
                 reference: {
@@ -833,11 +834,11 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
     };
 
     /** 已在服务端的资源直接作为参考；换不到展示地址通常是资源已删除或不属于当前账号，不放进面板。 */
-    const addResourceReferences = async (items: Array<{ resourceId: string; kind: MediaKind; name: string }>, preferredSlotKey?: string) => {
+    const addResourceReferences = async (items: Array<{ resourceId: string; kind: MediaKind; name: string }>, preferredSlotKey?: string, preferredRole?: WorkbenchReference["role"]) => {
         const resolved = await Promise.all(items.map(async (item) => ({ ...item, previewUrl: (await resolveWorkbenchResourceURL(item.resourceId, item.kind === "image" ? "thumbnail" : "original")) || "" })));
         const available = resolved.filter((item) => item.previewUrl);
         if (available.length < resolved.length) message.warning(`${resolved.length - available.length} 个素材已不存在或暂时无法读取，未添加`);
-        return appendReferences(available, preferredSlotKey);
+        return appendReferences(available, preferredSlotKey, preferredRole);
     };
 
     const removeReference = (reference: WorkbenchReference) => {
@@ -872,8 +873,11 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         params.delete("ref");
         setSearchParams(params, { replace: true });
         if (!/^[A-Za-z0-9_-]{1,80}$/.test(resourceId)) return;
-        void addResourceReferences([{ resourceId, kind: "image", name: "商品图" }]).then((accepted) => {
-            if (accepted.length) message.success("已放入商品首帧，描述镜头后即可生成视频");
+        const slots = tool?.inputContract?.slots || [];
+        const firstFrameSlot = slots.find((slot) => slot.mediaTypes.includes("image") && slot.name.includes("首帧"));
+        void addResourceReferences([{ resourceId, kind: "image", name: "商品图" }], firstFrameSlot?.key, firstFrameSlot || !slots.length ? "first_frame" : undefined).then((accepted) => {
+            if (!accepted.length) return;
+            message.success(accepted[0].reference.role === "first_frame" ? "已放入商品首帧，描述镜头后即可生成视频" : "已加入商品参考素材，描述镜头后即可生成视频");
         });
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [directoryLoading, kind, searchParams, tool]);

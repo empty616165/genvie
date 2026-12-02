@@ -79,6 +79,13 @@ describe("首页创作：页面没跟上 ≠ 生成失败", () => {
         expect(creationMessageNeedsResultSync(next)).toBe(false);
     });
 
+    test("媒体结果下载失败仍提供原任务重新获取入口", () => {
+        const failed = assistant({ status: "error", errorKind: "task", error: "声明式协议媒体结果下载失败：模型服务暂时不可用（HTTP 502）" });
+        expect(creationMessageNeedsResultSync(failed)).toBe(true);
+        const next = messageOf(reconcileCreationTaskMessages(runtime, conversations(failed), [task({ status: "succeeded", creationResultStorageKeys: ["resource:image-1"] })]));
+        expect(next).toMatchObject({ status: "done", resultStorageKeys: ["resource:image-1"] });
+    });
+
     test("后端已确认失败的消息不会被之后的快照改写", () => {
         const source = conversations(assistant({ status: "error", errorKind: "task", error: "模型服务处理失败" }));
         expect(reconcileCreationTaskMessages(runtime, source, [task({ status: "succeeded", creationResultStorageKeys: ["resource:video-1"] })])).toBe(source);

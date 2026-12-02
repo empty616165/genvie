@@ -264,12 +264,14 @@ func TestRetryableProtocolMediaDownload(t *testing.T) {
 		errors.New("net/http: TLS handshake timeout"),
 		errors.New("read: connection reset by peer"),
 		errors.New("unexpected EOF"),
+		providerHTTPError{StatusCode: http.StatusBadGateway},
+		providerHTTPError{StatusCode: http.StatusServiceUnavailable},
 	} {
 		if !retryableProtocolMediaDownload(err) {
 			t.Fatalf("retryableProtocolMediaDownload(%v) = false", err)
 		}
 	}
-	for _, err := range []error{context.Canceled, context.DeadlineExceeded, errors.New("HTTP 404")} {
+	for _, err := range []error{context.Canceled, context.DeadlineExceeded, providerHTTPError{StatusCode: http.StatusNotFound}, errors.New("HTTP 404")} {
 		if retryableProtocolMediaDownload(err) {
 			t.Fatalf("retryableProtocolMediaDownload(%v) = true", err)
 		}

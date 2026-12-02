@@ -1505,7 +1505,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                               return createWorkbenchTask({
                                   ecommerceProjectId: destination.id,
                                   kind: "image",
-                                  prompt: commerceImagePrompt(selectedDraft, image, selectedPlan.productSummary, selectedPlan.visualStrategy, parameters),
+                                  prompt: commerceImagePrompt(selectedDraft, image, selectedPlan.productSummary, selectedPlan.visualStrategy, parameters, refs),
                                   model: modelOptionName(image.imageModel),
                                   ...(logicalModelId ? { logicalModelId } : { channelId: channel.id }),
                                   parameters,
@@ -1640,7 +1640,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                 : await createWorkbenchTask({
                       ecommerceProjectId: destination.id,
                       kind: "image",
-                      prompt: `${commerceImagePrompt(source, generated, originalImage.sourceDraft ? source.productName : plan.productSummary, originalImage.sourceDraft ? originalImage.prompt : plan.visualStrategy, parameters)}${variation}`,
+                      prompt: `${commerceImagePrompt(source, generated, originalImage.sourceDraft ? source.productName : plan.productSummary, originalImage.sourceDraft ? originalImage.prompt : plan.visualStrategy, parameters, refs)}${variation}`,
                       model: modelOptionName(edited.imageModel),
                       ...(logicalModelId ? { logicalModelId } : { channelId: resolveModelChannel(config, edited.imageModel).id }),
                       parameters,
@@ -2121,7 +2121,11 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
     const roundDelivered = Boolean(plan && submitted > 0 && completed === total);
     // 商品视频交给视频生成页：带上一张已完成的作品做首帧。两个开关都开着才出现入口。
     const productVideoAvailable = ecommerceVideoEnabled && videoWorkbenchEnabled;
-    const makeProductVideo = (resourceId?: string) => navigate(resourceId ? `/toolbox/video?ref=${encodeURIComponent(resourceId)}` : "/toolbox/video");
+    const primaryProductVideoReference = productReferences.find((reference) => reference.role === "primary") || productReferences[0];
+    const makeProductVideo = (resourceId?: string) => {
+        const referenceId = resourceId || primaryProductVideoReference?.resourceId;
+        navigate(referenceId ? `/toolbox/video?ref=${encodeURIComponent(referenceId)}` : "/toolbox/video");
+    };
     const firstDeliveredResource = exportItems.find((item) => item.resourceId)?.resourceId;
     const stageActive = Boolean(
         restoring ||
@@ -2421,7 +2425,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                             </button>
                             {/* 没开放商品视频时不放一个永远点不了的按钮；开放后带着已完成的作品去视频生成。 */}
                             {productVideoAvailable ? (
-                                <AntTooltip title={firstDeliveredResource ? "用本轮第一张作品做首帧，去视频生成制作商品视频" : "去视频生成制作商品视频；出图后可在作品上点「做成视频」"}>
+                                <AntTooltip title={firstDeliveredResource ? "用本轮第一张作品做首帧，去视频生成制作商品视频" : primaryProductVideoReference ? "带上已上传的商品主图去视频生成" : "去视频生成制作商品视频；出图后可在作品上点「做成视频」"}>
                                     <button type="button" aria-pressed="false" onClick={() => makeProductVideo(firstDeliveredResource)}>
                                         <Clapperboard size={15} />
                                         商品视频

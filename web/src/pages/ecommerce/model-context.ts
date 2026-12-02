@@ -5,7 +5,9 @@ import { commerceCastingMarketInstruction, commerceHumanPhotographyInstruction }
 
 export function activeCommerceReferences(draft: EcommerceDraft): EcommerceReference[] {
     const product = normalizeEcommerceReferenceGroups(draft).references.filter((ref) => ref.role !== "model" || draft.modelEnabled);
-    return [...product, ...commerceLayoutReferences(draft)];
+    const references = [...product, ...commerceLayoutReferences(draft)];
+    const primary = references.findIndex((reference) => reference.role === "primary");
+    return primary <= 0 ? references : [references[primary]!, ...references.slice(0, primary), ...references.slice(primary + 1)];
 }
 
 export function commercePlanningReferenceCount(draft: EcommerceDraft): number {

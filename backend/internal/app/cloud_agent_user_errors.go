@@ -21,7 +21,8 @@ const (
 	taskErrorDefaultMessage    = "生成失败，请稍后重试。"
 	taskErrorNetworkMessage    = "网络异常。"
 	// 上游已返回 5xx：链路是通的，故障在模型服务一侧，不能说成网络异常。
-	taskErrorUnavailableMessage = "模型服务暂时不可用，请稍后再试。"
+	taskErrorUnavailableMessage    = "模型服务暂时不可用，请稍后再试。"
+	taskErrorResultDownloadMessage = "生成结果下载失败，请从原任务重新获取；系统不会重新生成或重复扣费。"
 )
 
 var (
@@ -32,6 +33,7 @@ var (
 	taskErrorWrappedStatusPrefix   = regexp.MustCompile(`(?i)^\d{3}(?:\s+(?:Bad Gateway|Service Unavailable|Gateway Timeout|Internal Server Error|Not Found|Unauthorized|Forbidden|Too Many Requests))?\s*[:：-]?\s*`)
 	taskErrorStorageDisabled       = regexp.MustCompile(`(?i)\bUserDisable\b`)
 	taskErrorStorageUpload         = regexp.MustCompile(`(?i)(?:参考(?:图片|媒体)上传失败|OSS 上传失败|对象存储|腾讯云 COS|七牛云)`)
+	taskErrorResultDownload        = regexp.MustCompile(`(?i)(?:声明式协议)?(?:媒体)?结果下载失败`)
 )
 
 // userFacingTaskError 把任务里保存的原始错误转换成用户能看懂的中文原因。
@@ -43,6 +45,9 @@ func classifyUserFacingTaskError(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return taskErrorDefaultMessage
+	}
+	if taskErrorResultDownload.MatchString(raw) {
+		return taskErrorResultDownloadMessage
 	}
 	if index := strings.Index(raw, "；上游："); index >= 0 {
 		prefix := strings.TrimSpace(raw[:index])

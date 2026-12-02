@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CONTENT_MODERATION_MESSAGE, generationErrorMessage, generationFailureMetadata } from "../src/lib/generation-error";
+import { CONTENT_MODERATION_MESSAGE, generationErrorMessage, generationFailureMetadata, isGenerationResultDownloadError } from "../src/lib/generation-error";
 import { STORAGE_LIMIT_REASONS } from "../src/lib/workspace-storage";
 
 test("Agent history quota explains recovery without offering file storage", () => {
@@ -30,6 +30,12 @@ describe("safe upstream error details", () => {
     test("gives actionable hints for known upstream failures", () => {
         expect(generationErrorMessage(`模型服务暂时不可用（HTTP 503）；上游：model_not_found request id abc`)).toContain("更换模型");
         expect(generationErrorMessage(`模型服务拒绝请求；上游：image file too large 25MB`)).toContain("压缩图片");
+    });
+    test("result download failures point back to the original task", () => {
+        const error = "声明式协议媒体结果下载失败：模型服务暂时不可用（HTTP 502）";
+        expect(isGenerationResultDownloadError(error)).toBe(true);
+        expect(generationErrorMessage(error)).toContain("原任务重新获取");
+        expect(generationErrorMessage(error)).not.toContain("HTTP 502");
     });
     test("upstream marker does not bypass URL hiding", () => {
         expect(generationErrorMessage("模型服务请求失败；上游：https://private.test")).toBe("模型服务请求失败");

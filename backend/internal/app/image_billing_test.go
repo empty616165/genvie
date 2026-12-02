@@ -3,12 +3,15 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	_ "modernc.org/sqlite"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/protocol"
 	"yingce/backend/internal/repository"
 )
@@ -24,6 +27,7 @@ func imageBillingService(t *testing.T) (*Service, *gorm.DB) {
 	}
 	ensureTestUsers(t, db, "image-user")
 	s := &Service{repo: repository.New(db), dataDir: t.TempDir()}
+	s.coordinator, _ = platform.NewCoordinator("sqlite")
 	if err := db.Create(&model.ModelChannel{ID: "image-channel", Name: "Official Ark", Scope: model.ChannelScopeSystem, Enabled: true, ModelsJSON: `[]`}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -81,6 +85,32 @@ func TestImageBillingProviderUsageRecordedBeforeDownload(t *testing.T) {
 	result.Usage["generated_images"] = float64(2)
 	if err := recordProtocolImageUsage(ctx, canvasGenerationInput{Mode: "image"}, request, result); err == nil {
 		t.Fatal("mismatched provider count accepted")
+	}
+}
+
+func TestImageBillingMeasurementDownloadFailureDoesNotFailGeneratedResult(t *testing.T) {
+	s, db := imageBillingService(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "gateway unavailable", http.StatusBadGateway)
+	}))
+	defer server.Close()
+	order := &model.BillingOrder{
+		ID: "image-order-download-failure", UserID: "image-user", IdempotencyKey: "image-download-failure",
+		Capability: "image", BillingMode: "image_usage", Status: model.BillingStatusRunning, ImageMaxOutputImages: 1,
+		ImagePricing: &model.ImagePricing{InputPriceMicrocredits: 50_000, OutputTiers: []model.ImagePriceTier{{MaxPixels: 2_610_000, UnitPriceMicrocredits: 130_000}}},
+	}
+	if err := db.Create(order).Error; err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.WithValue(context.Background(), providerAnalyticsKey{}, providerAnalyticsContext{Service: s, BillingOrderID: order.ID, TaskID: "task-image"})
+	result := &protocol.Result{Images: []protocol.MediaReference{{URL: server.URL + "/result.png"}}, Usage: map[string]any{"input_images": float64(1), "generated_images": float64(1)}}
+	request := protocol.GenerationRequest{Images: []protocol.MediaReference{{URL: "https://example.com/input.png"}}}
+	if err := recordProtocolImageUsage(ctx, canvasGenerationInput{Mode: "image", Config: providerConfig{BaseURL: server.URL}}, request, result); err != nil {
+		t.Fatalf("billing measurement must not fail result delivery: %v", err)
+	}
+	saved, err := s.repo.BillingOrder(order.ID)
+	if err != nil || saved.ImageUsage == nil || len(saved.ImageUsage.Outputs) != 1 || saved.ImageUsage.Outputs[0].Width != 0 || saved.ImageUsage.Outputs[0].Height != 0 {
+		t.Fatalf("saved=%#v err=%v", saved, err)
 	}
 }
 

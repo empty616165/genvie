@@ -76,6 +76,11 @@ func recordProtocolImageUsage(ctx context.Context, input canvasGenerationInput, 
 		return pricing != nil && !(len(pricing.OutputTiers) == 1 && pricing.OutputTiers[0].MaxPixels == 0)
 	}
 	measurePixels := needsPixels(order.ImagePricing) || order.CostPricing.Configured && needsPixels(order.CostPricing.ImagePricing)
+	reportMeasurementFailure := func(err error) {
+		if metadata.Service != nil && metadata.TaskID != "" {
+			_ = metadata.Service.log(metadata.UserID, metadata.TaskID, "warn", "图片计费尺寸读取失败，费用待核对", taskFailureMessage(err))
+		}
+	}
 	if value, exists := result.Usage["input_images"]; exists {
 		count, parseErr := strconv.ParseInt(fmt.Sprint(value), 10, 64)
 		if parseErr != nil || count != usage.InputImages {
@@ -104,11 +109,20 @@ func recordProtocolImageUsage(ctx context.Context, input canvasGenerationInput, 
 		if measurePixels && (output.Width == 0 || output.Height == 0) {
 			data, mime, downloadErr := protocolMediaBytes(ctx, input.Config, *reference)
 			if downloadErr != nil {
-				return downloadErr
+				if errors.Is(downloadErr, context.Canceled) || errors.Is(downloadErr, context.DeadlineExceeded) {
+					return downloadErr
+				}
+				// 上游已经返回了作品地址。计费尺寸读取失败只能让费用进入待核对，
+				// 不能把已经生成的结果当成模型生成失败，更不能诱导用户重新付费。
+				reportMeasurementFailure(downloadErr)
+				usage.Outputs = append(usage.Outputs, output)
+				continue
 			}
 			config, _, decodeErr := image.DecodeConfig(bytes.NewReader(data))
 			if decodeErr != nil {
-				return fmt.Errorf("读取图片计费尺寸失败：%w", decodeErr)
+				reportMeasurementFailure(fmt.Errorf("读取图片计费尺寸失败：%w", decodeErr))
+				usage.Outputs = append(usage.Outputs, output)
+				continue
 			}
 			output.Width, output.Height = int64(config.Width), int64(config.Height)
 			reference.DataURL, reference.URL = dataURL(mime, data), ""
