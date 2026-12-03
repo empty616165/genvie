@@ -2443,6 +2443,54 @@ func TestArkPlanImageConfigDoesNotUseVideoAssetPath(t *testing.T) {
 	}
 }
 
+func TestArkPlanVideoPreservesExplicitFrameRole(t *testing.T) {
+	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "true")
+	var roles []string
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "POST /api/plan/v3/contents/generations/tasks":
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Fatalf("decode request: %v", err)
+			}
+			content, _ := body["content"].([]any)
+			for _, raw := range content {
+				item, _ := raw.(map[string]any)
+				if item["type"] == "image_url" {
+					roles = append(roles, stringValue(item["role"]))
+				}
+			}
+			_, _ = w.Write([]byte(`{"id":"plan-task","status":"running"}`))
+		case "GET /api/plan/v3/contents/generations/tasks/plan-task":
+			_, _ = w.Write([]byte(`{"id":"plan-task","status":"succeeded","content":{"video_url":"` + server.URL + `/result.mp4"}}`))
+		case "GET /result.mp4":
+			w.Header().Set("Content-Type", "video/mp4")
+			_, _ = w.Write([]byte("video"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	_, err := runVideoTaskForTest(context.Background(), canvasGenerationInput{
+		Mode:   "video",
+		Prompt: "让商品保持原样并缓慢推进",
+		Config: providerConfig{BaseURL: server.URL + "/api/plan/v3", APIKey: "test-key", Model: "seedance-test"},
+		ReferenceImages: []providerMedia{
+			{ID: "product", URL: server.URL + "/product.png", Role: "first_frame"},
+			{ID: "detail", URL: server.URL + "/detail.png", Role: "reference"},
+		},
+		Metadata: map[string]any{"videoEditOperation": "image_to_video"},
+	})
+	if err != nil {
+		t.Fatalf("runVideoTaskForTest() error = %v", err)
+	}
+	if !reflect.DeepEqual(roles, []string{"first_frame", "reference_image"}) {
+		t.Fatalf("image roles = %#v, want [first_frame reference_image]", roles)
+	}
+}
+
 func TestPrepareArkPrivateAssetReferencesSkipsImageMode(t *testing.T) {
 	svc := &Service{}
 	err := svc.prepareArkPrivateAssetReferences(context.Background(), "user-1", &canvasGenerationInput{
@@ -2583,7 +2631,7 @@ func TestProtocolRequestPreservesVideoImageIDsAndRoles(t *testing.T) {
 		ReferenceImages: []providerMedia{{ID: "character", URL: "https://example.com/character.png"}},
 		Metadata:        map[string]interface{}{"videoEditOperation": "reference_to_video", "videoStartFrameNodeId": "character"},
 	})
-	if request.Images[0].Role != "reference_image" {
+	if request.Images[0].Role != "first_frame" {
 		t.Fatalf("reference operation image = %#v", request.Images[0])
 	}
 }
@@ -2910,6 +2958,24 @@ func TestNewAPIChannel2PluginSendsAllReferenceImages(t *testing.T) {
 	images, _ := body["image_urls"].([]any)
 	if len(images) != 3 {
 		t.Fatalf("image_urls = %#v", images)
+	}
+}
+
+func TestSeedanceVideosBodyKeepsExplicitFirstFrameInReferenceMode(t *testing.T) {
+	body, err := seedanceVideosRequestBody(canvasGenerationInput{
+		Prompt: "保持商品一致",
+		Config: providerConfig{Model: "seedance-2.0"},
+		ReferenceImages: []providerMedia{
+			{ID: "product", URL: "https://example.com/cup.png", Role: "first_frame"},
+			{ID: "detail", URL: "https://example.com/cup-detail.png", Role: "reference"},
+		},
+		Metadata: map[string]interface{}{"videoEditOperation": "reference_to_video"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(body.ImageURLs, []string{"https://example.com/cup.png", "https://example.com/cup-detail.png"}) || len(body.ReferenceImageURLs) != 0 {
+		t.Fatalf("image payload = %#v", body)
 	}
 }
 

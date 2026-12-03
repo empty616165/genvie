@@ -128,6 +128,23 @@ describe("Volcengine Ark full-modal references", () => {
             role: "reference_image",
         });
     });
+
+    test("全能参考中的显式首帧不会被覆盖为普通参考图", async () => {
+        let requestBody: unknown;
+        const deps = {
+            transport: { post: async (_url: string, body: unknown) => ((requestBody = body), { id: "task-1" }) },
+            response: videoResponseTools,
+        } as unknown as VideoProviderDeps;
+        const images = [
+            { id: "product", name: "cup.png", type: "image/png", dataUrl: "", url: "https://cdn.example.com/cup.png", role: "first_frame" as const },
+            { id: "detail", name: "detail.png", type: "image/png", dataUrl: "", url: "https://cdn.example.com/detail.png", role: "reference" as const },
+        ];
+
+        await createSeedanceTask(deps, config as never, model, "保持商品一致", images, [], [], { videoEditOperation: "reference_to_video" });
+
+        expect((requestBody as { content: unknown[] }).content).toContainEqual({ type: "image_url", image_url: { url: "https://cdn.example.com/cup.png" }, role: "first_frame" });
+        expect((requestBody as { content: unknown[] }).content).toContainEqual({ type: "image_url", image_url: { url: "https://cdn.example.com/detail.png" }, role: "reference_image" });
+    });
 });
 
 describe("Seedance /videos image roles", () => {
@@ -156,6 +173,32 @@ describe("Seedance /videos image roles", () => {
         expect(requestBody.reference_image_urls).toEqual(["https://cdn.example.com/1.png", "https://cdn.example.com/2.png"]);
         expect(requestBody).not.toHaveProperty("image_url");
         expect(requestBody).not.toHaveProperty("image_urls");
+    });
+
+    test("reference_to_video keeps an explicitly marked first frame", async () => {
+        let requestBody: Record<string, unknown> = {};
+        const deps = {
+            transport: { post: async (_url: string, body: unknown) => ((requestBody = body as Record<string, unknown>), { id: "task-1" }) },
+            response: videoResponseTools,
+        } as unknown as VideoProviderDeps;
+        const config = { ...defaultConfig, baseUrl: "https://video.example.com/v1", model: "seedance-2.0", videoModel: "seedance-2.0" };
+
+        await createSeedanceTask(
+            deps,
+            config as never,
+            "seedance-2.0",
+            "保持商品一致",
+            [
+                { id: "product", name: "cup.png", type: "image/png", dataUrl: "", url: "https://cdn.example.com/cup.png", role: "first_frame" },
+                { id: "detail", name: "cup-detail.png", type: "image/png", dataUrl: "", url: "https://cdn.example.com/cup-detail.png", role: "reference" },
+            ],
+            [],
+            [],
+            { videoEditOperation: "reference_to_video" },
+        );
+
+        expect(requestBody.image_urls).toEqual(["https://cdn.example.com/cup.png", "https://cdn.example.com/cup-detail.png"]);
+        expect(requestBody).not.toHaveProperty("reference_image_urls");
     });
 });
 

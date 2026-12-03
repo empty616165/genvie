@@ -290,13 +290,6 @@ func runSeedanceAgentPlanVideoTask(ctx context.Context, input canvasGenerationIn
 		if err != nil {
 			return nil, err
 		}
-		if model.IsVolcengineArkVideoProtocol(model.ChannelInterfaceType(input.Config.InterfaceType)) {
-			for _, item := range content {
-				if item["type"] == "image_url" {
-					item["role"] = "reference_image"
-				}
-			}
-		}
 		body := seedanceAgentPlanRequest{
 			Model:      input.Config.Model,
 			Content:    content,
@@ -430,21 +423,29 @@ func seedanceVideosRequestBody(input canvasGenerationInput) (seedanceVideosReque
 		body.GenerateAudio = &value
 	}
 	imageURLs := make([]string, 0, len(input.ReferenceImages))
+	imageRoles := make([]string, 0, len(input.ReferenceImages))
 	for _, image := range input.ReferenceImages {
 		url, err := openAIImageInputURL(image)
 		if err != nil {
 			return seedanceVideosRequest{}, err
 		}
 		imageURLs = append(imageURLs, url)
+		imageRoles = append(imageRoles, videoImageRole(input, image))
 	}
-	frameImageURLs, err := videoFrameImageURLs(input, imageURLs)
-	if err != nil {
+	if _, err := videoFrameImageURLs(input, imageURLs); err != nil {
 		return seedanceVideosRequest{}, err
 	}
-	if input.videoOperation() == "reference_to_video" {
+	hasFrameRole := false
+	for _, role := range imageRoles {
+		if role == "first_frame" || role == "last_frame" {
+			hasFrameRole = true
+			break
+		}
+	}
+	if hasFrameRole {
+		body.ImageURLs = orderedVideoImageURLs(imageURLs, imageRoles)
+	} else if input.videoOperation() == "reference_to_video" {
 		body.ReferenceImageURLs = imageURLs
-	} else if len(frameImageURLs) > 0 {
-		body.ImageURLs = frameImageURLs
 	} else if len(imageURLs) > 0 {
 		body.ImageURL = imageURLs[0]
 		if len(imageURLs) > 1 {
@@ -487,6 +488,18 @@ func seedanceVideosRequestBody(input canvasGenerationInput) (seedanceVideosReque
 	return body, nil
 }
 
+func orderedVideoImageURLs(imageURLs, roles []string) []string {
+	ordered := make([]string, 0, len(imageURLs))
+	for _, role := range []string{"first_frame", "last_frame", "reference_image"} {
+		for index, value := range imageURLs {
+			if index < len(roles) && roles[index] == role {
+				ordered = append(ordered, value)
+			}
+		}
+	}
+	return ordered
+}
+
 // 兼容旧的 map 断言调用；实际请求路径使用类型化 Seedance DTO。
 func seedanceVideosBody(input canvasGenerationInput) (map[string]interface{}, error) {
 	body, err := seedanceVideosRequestBody(input)
@@ -516,22 +529,19 @@ func videoImageRoleOrDefault(input canvasGenerationInput, image providerMedia, f
 	if image.Role == "first_frame" || image.Role == "last_frame" {
 		return image.Role
 	}
-	if input.videoOperation() == "reference_to_video" {
-		return "reference_image"
-	}
 	if id := metadataString(input.Metadata, "videoStartFrameNodeId"); id != "" && image.ID == id {
 		return "first_frame"
 	}
 	if id := metadataString(input.Metadata, "videoEndFrameNodeId"); id != "" && image.ID == id {
 		return "last_frame"
 	}
+	if input.videoOperation() == "reference_to_video" {
+		return "reference_image"
+	}
 	return fallback
 }
 
 func videoFrameImageURLs(input canvasGenerationInput, imageURLs []string) ([]string, error) {
-	if input.videoOperation() == "reference_to_video" {
-		return nil, nil
-	}
 	startFrameID := metadataString(input.Metadata, "videoStartFrameNodeId")
 	endFrameID := metadataString(input.Metadata, "videoEndFrameNodeId")
 	if startFrameID == "" && endFrameID == "" {

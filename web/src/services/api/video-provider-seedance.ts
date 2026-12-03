@@ -11,19 +11,29 @@ import type { ReferenceAudio, ReferenceVideo } from "@/types/media";
 import { isPublicMediaUrl } from "./video-validation";
 import type { ApiEnvelope, RequestOptions, ResolvedAiConfig, SeedanceTask, VideoGenerationTask, VideoGenerationTaskState } from "./video-contracts";
 import type { VideoProviderDeps } from "./video-provider-deps";
-import { hasExplicitVideoFrames, resolveVideoImageReferences } from "./video-reference-roles";
+import { resolveVideoImageReferences } from "./video-reference-roles";
 
 export function isSeedanceConfig(config: ResolvedAiConfig) {
     return isVolcengineArkVideoProtocol(config.interfaceType) || isSeedanceVideoConfig(config);
 }
 
-export async function createSeedanceTask(deps: VideoProviderDeps, config: ResolvedAiConfig, model: string, prompt: string, references: ReferenceImage[], videoReferences: ReferenceVideo[], audioReferences: ReferenceAudio[], options?: RequestOptions): Promise<VideoGenerationTask> {
+export async function createSeedanceTask(
+    deps: VideoProviderDeps,
+    config: ResolvedAiConfig,
+    model: string,
+    prompt: string,
+    references: ReferenceImage[],
+    videoReferences: ReferenceVideo[],
+    audioReferences: ReferenceAudio[],
+    options?: RequestOptions,
+): Promise<VideoGenerationTask> {
     assertSeedanceVideoReferences(videoReferences);
     assertSeedanceAudioReferences(audioReferences);
     const isVolcengineArk = isVolcengineArkVideoProtocol(config.interfaceType);
-    const payload = isVolcengineArk || isArkPlanBaseUrl(config.baseUrl)
-        ? await buildSeedanceAgentPlanPayload(config, model, prompt, references, videoReferences, audioReferences, deps, options)
-        : await buildSeedanceVideosPayload(config, model, prompt, references, videoReferences, audioReferences, deps, options);
+    const payload =
+        isVolcengineArk || isArkPlanBaseUrl(config.baseUrl)
+            ? await buildSeedanceAgentPlanPayload(config, model, prompt, references, videoReferences, audioReferences, deps, options)
+            : await buildSeedanceVideosPayload(config, model, prompt, references, videoReferences, audioReferences, deps, options);
 
     try {
         const raw = await deps.transport.post<ApiEnvelope<SeedanceTask>>(seedanceApiUrl(config), payload, options);
@@ -138,10 +148,16 @@ async function buildSeedanceVideosPayload(config: AiConfig, model: string, promp
     const duration = normalizeSeedanceDuration(config.videoSeconds);
     const profile = modelCapabilityConfigFor(config, model).video!;
     const imagePayload: Record<string, unknown> = {};
-    if (options?.videoEditOperation === "reference_to_video") {
+    const roles = imagePlan.map(({ role }) => role);
+    const frameIndexes = roles.flatMap((role, index) => (role === "first_frame" || role === "last_frame" ? [index] : []));
+    if (options?.videoEditOperation === "reference_to_video" && frameIndexes.length) {
+        // 全模态参考也可以显式带首帧；帧素材必须留在 image_urls，
+        // 不能被 reference_image_urls 覆盖成普通参考图。
+        imagePayload.image_urls = orderedImageUrls(imageUrls, roles);
+    } else if (options?.videoEditOperation === "reference_to_video") {
         if (imageUrls.length) imagePayload.reference_image_urls = imageUrls;
-    } else if (hasExplicitVideoFrames(options)) {
-        imagePayload.image_urls = orderedImageUrls(imageUrls, imagePlan.map(({ role }) => role));
+    } else if (frameIndexes.length) {
+        imagePayload.image_urls = orderedImageUrls(imageUrls, roles);
     } else if (imageUrls.length) {
         imagePayload.image_url = imageUrls[0];
         if (imageUrls.length > 1) imagePayload.reference_image_urls = imageUrls.slice(1);

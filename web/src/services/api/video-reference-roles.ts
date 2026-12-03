@@ -16,17 +16,20 @@ type VideoReferenceContext = {
 
 export function resolveVideoImageReferences(images: ReferenceImage[], options?: RequestOptions, context: VideoReferenceContext = {}): ResolvedVideoImageReference[] {
     const operation = options?.videoEditOperation?.trim();
-    if (operation === "reference_to_video") {
-        return images.map((image) => ({ image, role: "reference_image" }));
-    }
-
     const startFrameId = options?.videoStartFrameNodeId?.trim();
     const endFrameId = options?.videoEndFrameNodeId?.trim();
-    if (startFrameId || endFrameId) {
-        return images.map((image) => ({
-            image,
-            role: image.id === startFrameId ? "first_frame" : image.id === endFrameId ? "last_frame" : "reference_image",
-        }));
+    const hasExplicitFrameRole = images.some((image) => image.role === "first_frame" || image.role === "last_frame");
+    // 显式首尾帧优先于“全模态参考”。混合素材里已经指定了首帧时，不能因为
+    // 还带了普通参考图就被覆盖成 reference_image。
+    if (startFrameId || endFrameId || hasExplicitFrameRole) {
+        return images.map((image) => {
+            const role = image.id === startFrameId ? "first_frame" : image.id === endFrameId ? "last_frame" : image.role === "first_frame" || image.role === "last_frame" ? image.role : "reference_image";
+            return { image, role };
+        });
+    }
+
+    if (operation === "reference_to_video") {
+        return images.map((image) => ({ image, role: "reference_image" }));
     }
 
     if (context.videoCount || context.audioCount) {
@@ -38,8 +41,4 @@ export function resolveVideoImageReferences(images: ReferenceImage[], options?: 
         image,
         role: index === 0 ? "first_frame" : index === 1 && images.length === 2 ? "last_frame" : "reference_image",
     }));
-}
-
-export function hasExplicitVideoFrames(options?: RequestOptions) {
-    return options?.videoEditOperation !== "reference_to_video" && Boolean(options?.videoStartFrameNodeId || options?.videoEndFrameNodeId);
 }

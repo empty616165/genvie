@@ -74,6 +74,7 @@ import {
     splitCreationAttachments,
     type CreationAttachment,
 } from "./creation-assets";
+import { creationVideoIdentityInstruction, creationVideoImageMode, normalizeCreationVideoImageRoles } from "./creation-video";
 import { creationLibraryDisabledReason, creationLibrarySelectionToAttachments } from "./creation-library";
 import { defaultCreationMode, modeLabels, type CreationConversation, type CreationMessage, type CreationMode, type CreationRetryContext, type CreationSettings, type CreationShotRailEntry, type CreationStatus } from "./creation-types";
 import {
@@ -1093,10 +1094,19 @@ export default function CreatePage() {
         const settings = { ratio, seconds, quality, videoQuality, count };
         const references = selectedCreationReferences(text, mentionReferences);
         // 后端对图片和视频使用不同的参考字段；这里先拆分，避免媒体类型在写入任务时被误判。
-        const { referenceImages, referenceVideos, referenceAudios } = splitCreationAttachments(attachments);
+        const { referenceImages: rawReferenceImages, referenceVideos, referenceAudios } = splitCreationAttachments(attachments);
+        const videoImageMode = creationVideoImageMode({
+            imageCount: rawReferenceImages.length,
+            videoCount: referenceVideos.length,
+            audioCount: referenceAudios.length,
+            supportsImageToVideo: videoProfile.operations.includes("image_to_video"),
+            interfaceType: resolveModelRequestConfig(config, selectedModel).interfaceType,
+        });
+        const referenceImages = mode === "video" ? normalizeCreationVideoImageRoles(rawReferenceImages, videoImageMode) : rawReferenceImages;
         const videoOperation = inferVideoOperation({
             textCount: text ? 1 : 0,
             imageCount: referenceImages.length,
+            referenceImageCount: referenceImages.filter((image) => image.role === "reference").length,
             videoCount: referenceVideos.length,
             audioCount: referenceAudios.length,
             characterCount: 0,
@@ -1113,9 +1123,10 @@ export default function CreatePage() {
         }
         let skillExecution: Awaited<ReturnType<typeof runtime.skillRuntime.prepare>>;
         try {
+            const promptReferences = mode === "video" ? [...buildCreationMentionReferences([], attachments), ...references.filter((reference) => reference.kind === "skill")] : references;
             skillExecution = await runtime.skillRuntime.prepare({
                 profile: "creation",
-                prompt: expandCreationPrompt(text, references, attachments),
+                prompt: expandCreationPrompt(text, promptReferences, attachments),
                 skills: skillReferences,
                 selectedSkillIds: skillReferences.map((skill) => skill.skillId),
             });
@@ -1125,7 +1136,7 @@ export default function CreatePage() {
             releaseSubmitGate();
             return;
         }
-        const expandedPrompt = skillExecution.prompt;
+        const expandedPrompt = [skillExecution.prompt, mode === "video" ? creationVideoIdentityInstruction(attachments, videoImageMode) : ""].filter(Boolean).join("\n\n");
         const referenceMetadata = skillExecution.metadata;
         followLatestMessageRef.current = true;
         const userMessage = newMessage("user", text, { mode, model: selectedModel, attachments, references, settings });
