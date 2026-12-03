@@ -2631,7 +2631,7 @@ func TestProtocolRequestPreservesVideoImageIDsAndRoles(t *testing.T) {
 		ReferenceImages: []providerMedia{{ID: "character", URL: "https://example.com/character.png"}},
 		Metadata:        map[string]interface{}{"videoEditOperation": "reference_to_video", "videoStartFrameNodeId": "character"},
 	})
-	if request.Images[0].Role != "first_frame" {
+	if request.Images[0].Role != "reference_image" {
 		t.Fatalf("reference operation image = %#v", request.Images[0])
 	}
 }
