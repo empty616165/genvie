@@ -46,7 +46,7 @@ import {
 } from "./workbench-batches";
 import { ChoiceChips, ComposerFooter, ComposerSection, CountStepper, PromptSection, ReferenceSection, SceneSection, SwitchRow, videoRatioOptions, type WorkbenchReference } from "./workbench-composer";
 import { WorkbenchGallery, type GalleryActions, type GalleryBatch, type GalleryFilter, type GalleryTile } from "./workbench-gallery";
-import { missingWorkbenchInput, workbenchPromptRequired, workbenchVideoOperation } from "./workbench-input";
+import { fixedVideoSlotRole, missingWorkbenchInput, normalizeVideoReferenceRoles, workbenchPromptRequired, workbenchVideoOperation } from "./workbench-input";
 import { isModelIdLike, WORKBENCH_INSPIRATIONS, WORKBENCH_SPEC_TIPS, workbenchQuickTools, workbenchRatioUsage } from "./workbench-presets";
 import { SceneLibraryModal } from "./workbench-scene-library";
 import { WorkbenchViewer } from "./workbench-viewer";
@@ -694,7 +694,8 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
                 continue;
             }
             used.set(slot.key, (used.get(slot.key) || 0) + 1);
-            kept.push({ ...reference, slotKey: slot.key });
+            const fixedRole = kind === "video" && reference.kind === "image" ? fixedVideoSlotRole(slot) : undefined;
+            kept.push({ ...reference, slotKey: slot.key, ...(fixedRole ? { role: fixedRole } : {}) });
         }
         dropped.forEach(revokeReferencePreview);
         setReferences(kept);
@@ -785,7 +786,8 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
                 }
             }
             const existing = [...referencesRef.current, ...pending];
-            const role = kind === "video" && item.kind === "image" ? (preferredRole && preferredRole !== "reference" && !existing.some((entry) => entry.role === preferredRole) ? preferredRole : defaultVideoRole(slot, existing)) : "reference";
+            const fixedRole = kind === "video" && item.kind === "image" ? fixedVideoSlotRole(slot) : undefined;
+            const role = kind === "video" && item.kind === "image" ? fixedRole || (preferredRole && preferredRole !== "reference" && !existing.some((entry) => entry.role === preferredRole) ? preferredRole : defaultVideoRole(slot, existing)) : "reference";
             accepted.push({
                 file: item.file,
                 reference: {
@@ -981,7 +983,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
             ...(imageRequest ? { imageModel: selectedModel, size: imageRequest.size, quality: imageRequest.quality, imageResolution: imageRequest.imageResolution } : {}),
             ...(videoRequest ? { videoModel: selectedModel, size: videoRequest.ratio, videoSeconds: videoRequest.seconds, vquality: videoRequest.resolution.replace(/p$/i, "") } : {}),
         };
-        const readyReferences = references.filter((reference) => reference.resourceId);
+        const readyReferences = (kind === "video" ? normalizeVideoReferenceRoles(references, tool?.inputContract?.slots || []) : references).filter((reference) => reference.resourceId);
         return {
             kind,
             route: logicalModelId || channel?.scope === "system" ? "workbench" : "tasks",

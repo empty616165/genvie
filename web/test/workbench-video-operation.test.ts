@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { workbenchVideoOperation } from "../src/pages/workbench/workbench-input";
+import { fixedVideoSlotRole, normalizeVideoReferenceRoles, workbenchVideoOperation } from "../src/pages/workbench/workbench-input";
 import { inferVideoOperation } from "../src/lib/model-selection";
 
 test("video workbench distinguishes frames from reference media", () => {
@@ -30,4 +30,12 @@ test("model selection uses explicit image roles while preserving legacy count-ba
     expect(inferVideoOperation(input)).toBe("image_to_video");
     expect(inferVideoOperation({ ...input, referenceImageCount: 0 })).toBe("image_to_video");
     expect(inferVideoOperation({ ...input, referenceImageCount: 1 })).toBe("reference_to_video");
+});
+
+test("fixed first-frame slots override stale reference roles before submission", () => {
+    const slots = [{ key: "product-frame", name: "商品首帧", mediaTypes: ["image"] as const, maxCount: 1, minCount: 1, required: true }];
+    expect(fixedVideoSlotRole(slots[0])).toBe("first_frame");
+    const normalized = normalizeVideoReferenceRoles([{ kind: "image", role: "reference", slotKey: "product-frame" }], slots);
+    expect(normalized[0]?.role).toBe("first_frame");
+    expect(workbenchVideoOperation(normalized)).toBe("image_to_video");
 });

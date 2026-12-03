@@ -621,6 +621,10 @@
     width: 10px;
     height: 10px;
 }
+.wb-ref-role.is-locked {
+    padding-right: 6px;
+    cursor: default;
+}
 .wb-ref-add,
 .wb-ref-library {
     display: grid;

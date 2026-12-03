@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import type { WorkbenchKind, WorkbenchPromptPreset, WorkbenchReferenceSlot, WorkbenchTool } from "@/services/api/workbench";
 
 import { workbenchMediaLabel } from "./workbench-catalog";
+import { fixedVideoSlotRole } from "./workbench-input";
 import { workbenchRatioUsage, workbenchSceneTone, workbenchToolSubtitle, type InspirationGroup, type SceneTone } from "./workbench-presets";
 
 export type WorkbenchReference = {
@@ -133,8 +134,21 @@ function roleLabel(role: WorkbenchReference["role"]) {
     return role === "first_frame" ? "首帧" : role === "last_frame" ? "尾帧" : "参考";
 }
 
-function ReferenceThumb({ reference, kind, onRemove, onRoleChange }: { reference: WorkbenchReference; kind: WorkbenchKind; onRemove: () => void; onRoleChange: (role: WorkbenchReference["role"]) => void }) {
-    const canChooseRole = kind === "video" && reference.kind === "image";
+function ReferenceThumb({
+    reference,
+    kind,
+    lockedRole,
+    onRemove,
+    onRoleChange,
+}: {
+    reference: WorkbenchReference;
+    kind: WorkbenchKind;
+    lockedRole?: WorkbenchReference["role"];
+    onRemove: () => void;
+    onRoleChange: (role: WorkbenchReference["role"]) => void;
+}) {
+    const role = lockedRole || reference.role;
+    const canChooseRole = kind === "video" && reference.kind === "image" && !lockedRole;
     return (
         <div className={cn("wb-ref", reference.error && "is-error")} title={reference.error || reference.name}>
             <span className="wb-ref-media">
@@ -166,7 +180,7 @@ function ReferenceThumb({ reference, kind, onRemove, onRoleChange }: { reference
                     trigger={["click"]}
                     menu={{
                         selectable: true,
-                        selectedKeys: [reference.role],
+                        selectedKeys: [role],
                         items: [
                             { key: "first_frame", label: "作为首帧" },
                             { key: "last_frame", label: "作为尾帧" },
@@ -175,11 +189,15 @@ function ReferenceThumb({ reference, kind, onRemove, onRoleChange }: { reference
                         onClick: ({ key }) => onRoleChange(key as WorkbenchReference["role"]),
                     }}
                 >
-                    <button type="button" className="wb-ref-role" aria-label={`素材用途：${roleLabel(reference.role)}，点击更改`}>
-                        {roleLabel(reference.role)}
+                    <button type="button" className="wb-ref-role" aria-label={`素材用途：${roleLabel(role)}，点击更改`}>
+                        {roleLabel(role)}
                         <ChevronDown />
                     </button>
                 </Dropdown>
+            ) : kind === "video" && reference.kind === "image" && lockedRole ? (
+                <span className="wb-ref-role is-locked" aria-label={`素材用途：${roleLabel(lockedRole)}`}>
+                    {roleLabel(lockedRole)}
+                </span>
             ) : null}
         </div>
     );
@@ -201,6 +219,7 @@ function ReferenceGroup({
     onOpenLibrary,
     onRemove,
     onRoleChange,
+    lockedRole,
 }: {
     kind: WorkbenchKind;
     items: WorkbenchReference[];
@@ -212,6 +231,7 @@ function ReferenceGroup({
     onOpenLibrary: () => void;
     onRemove: (reference: WorkbenchReference) => void;
     onRoleChange: (reference: WorkbenchReference, role: WorkbenchReference["role"]) => void;
+    lockedRole?: WorkbenchReference["role"];
 }) {
     const [dragging, setDragging] = useState(false);
     const full = items.length >= limit;
@@ -234,7 +254,7 @@ function ReferenceGroup({
             }}
         >
             {items.map((reference) => (
-                <ReferenceThumb key={reference.id} reference={reference} kind={kind} onRemove={() => onRemove(reference)} onRoleChange={(role) => onRoleChange(reference, role)} />
+                <ReferenceThumb key={reference.id} reference={reference} kind={kind} lockedRole={lockedRole} onRemove={() => onRemove(reference)} onRoleChange={(role) => onRoleChange(reference, role)} />
             ))}
             {full ? null : items.length ? (
                 <Tooltip title={label}>
@@ -291,7 +311,7 @@ export function ReferenceSection({
             清空
         </Button>
     ) : null;
-    const renderGroup = (items: WorkbenchReference[], options: { slotKey?: string; limit: number; label: string; detail: string }) => (
+    const renderGroup = (items: WorkbenchReference[], options: { slotKey?: string; limit: number; label: string; detail: string; lockedRole?: WorkbenchReference["role"] }) => (
         <ReferenceGroup
             kind={kind}
             items={items}
@@ -303,6 +323,7 @@ export function ReferenceSection({
             onOpenLibrary={() => onOpenLibrary(options.slotKey)}
             onRemove={onRemove}
             onRoleChange={onRoleChange}
+            lockedRole={options.lockedRole}
         />
     );
     if (!slots.length) {
@@ -335,7 +356,13 @@ export function ReferenceSection({
                                     {items.length} / {slot.maxCount}
                                 </small>
                             </div>
-                            {renderGroup(items, { slotKey: slot.key, limit: slot.maxCount, label: `上传${slot.name || "素材"}`, detail: slotRequirementText(slot) })}
+                            {renderGroup(items, {
+                                slotKey: slot.key,
+                                limit: slot.maxCount,
+                                label: `上传${slot.name || "素材"}`,
+                                detail: slotRequirementText(slot),
+                                lockedRole: kind === "video" && slot.mediaTypes.includes("image") ? fixedVideoSlotRole(slot) : undefined,
+                            })}
                         </div>
                     );
                 })}
