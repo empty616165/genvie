@@ -2490,6 +2490,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                                     compact
                                     references={productReferences}
                                     uploading={uploading || restoring}
+                                    disabled={busy}
                                     uploadProgress={uploadProgress}
                                     maxReferences={24 - draft.references.filter((ref) => ref.role === "model").length}
                                     onUpload={(files) => importImages({ files })}
