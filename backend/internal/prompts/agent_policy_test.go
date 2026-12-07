@@ -43,6 +43,25 @@ func TestLoadAgentPoliciesUsesSingleVersionedContract(t *testing.T) {
 	}
 }
 
+func TestPolicyHashIgnoresLineEndings(t *testing.T) {
+	lf := "---\nid: cloud-agent-system\nversion: 1\n---\n\n# 正文\n\n保持同一份合同。\n"
+	crlf := strings.ReplaceAll(lf, "\n", "\r\n")
+	lfID, lfVersion, lfText, err := parsePolicyDocument(lf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	crlfID, crlfVersion, crlfText, err := parsePolicyDocument(crlf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lfID != crlfID || lfVersion != crlfVersion || lfText != crlfText {
+		t.Fatalf("line endings changed parsed policy: lf=%q/%d/%q crlf=%q/%d/%q", lfID, lfVersion, lfText, crlfID, crlfVersion, crlfText)
+	}
+	if hashPolicy(lfID, lfVersion, lfText) != hashPolicy(crlfID, crlfVersion, crlfText) {
+		t.Fatal("policy hash depends on file line endings")
+	}
+}
+
 func TestParsePolicyDocumentRejectsInvalidMetadata(t *testing.T) {
 	for _, test := range []struct {
 		name string

@@ -14,6 +14,18 @@ type VideoReferenceContext = {
     audioCount?: number;
 };
 
+/**
+ * 判定解析后的参考图里是否存在显式首帧/尾帧。
+ *
+ * 与上游的 `hasExplicitVideoFrames(options)` 不同：这里只看最终 role，
+ * 不看 `videoStartFrameNodeId` 等旧 metadata。造境刻意保留这个语义——
+ * 全模态参考（`reference_to_video`）里显式标了首帧时，帧素材必须继续走
+ * `image_urls`，不能被 `reference_image_urls` 覆盖掉。
+ */
+export function hasExplicitFrameRoles(plan: ResolvedVideoImageReference[]) {
+    return plan.some(({ role }) => role === "first_frame" || role === "last_frame");
+}
+
 export function resolveVideoImageReferences(images: ReferenceImage[], options?: RequestOptions, context: VideoReferenceContext = {}): ResolvedVideoImageReference[] {
     const operation = options?.videoEditOperation?.trim();
     const startFrameId = options?.videoStartFrameNodeId?.trim();

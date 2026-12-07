@@ -2,7 +2,7 @@
 ## v1.9.2.1
 - 上游同步：合并 `ddcat-ai/open-ai-canvas` 的 `v1.9.2`，包含 v1.9.1 的发现广场、会员卡、音频分离、New API 视频、Seedance 协议、移动端和后台体验更新，并保留造境的品牌、更新链路、CORS、生成恢复、电商视频参考与部署定制。
 - 视频参考：保留造境创作页的显式首尾帧与全模态参考语义，同时允许 Seedance 2.5 使用纯音频参考；重建 Seedance、Agent Plan Seedance 和 Seedance 2.5 三个插件包，统一为新协议版本和造境品牌。
-- 升级说明：本版本包含上游数据库 Schema 变更。升级前请成组备份数据库与后端数据目录，确认目标 Release 的 backend、web、yingce-agent 三套镜像和 Compose 已发布，再执行迁移、健康检查和必要的回退准备。
+- 升级说明：本版本相对上一本地发布 `v1.9.0.4`（Schema 119）包含上游数据库 Schema 变更：120 `drama_batch_pipeline`（短剧批产看板字段）与 121 `discover_canvases`（发现广场快照、点赞与一键同款任务），升级后结构版本为 121。升级前请成组备份数据库与后端数据目录，确认目标 Release 的 backend、web、yingce-agent 三套镜像和 Compose 已发布，再执行 `migrate-schema up`、`migrate-schema verify`、健康检查和必要的回退准备。
 
 ## v1.9.0.4
 - 视频参考：创作页多图视频把第一张图片锁定为首帧和主体身份锚点，并把其余图片限制为同一主体的视角、细节与风格参考；显式首尾帧不会再被“全模态参考”覆盖，Agent Plan 与 Seedance 兼容接口会保留帧角色。

@@ -1,1 +1,5 @@
 *.sh text eol=lf
+
+# 该文件刻意与上游字节保持一致（含 CRLF），避免每次同步产生 101 行伪差异；
+# 正文换行在 parsePolicyDocument 中归一化，策略哈希与检出平台无关。
+backend/internal/prompts/agent-system-policy.md -text

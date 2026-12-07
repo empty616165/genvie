@@ -5,6 +5,12 @@ description: 当前项目已实现功能的手工验证清单与未确认边界
 
 # 待测试
 
+## Agent 策略文件的换行归一化
+
+`backend/internal/prompts/agent-system-policy.md` 保持与上游字节一致（CRLF），`.gitattributes` 用 `-text` 关闭该文件的换行转换，避免每次上游同步产生 101 行伪 diff。`parsePolicyDocument` 在解析前把 `\r\n` 归一化为 `\n`，因此策略正文与 `Policy.Hash` 不随检出平台变化，冻结运行的合同校验不会因换行符被误判为策略变更。
+
+- [ ] 在 Windows 检出（`core.autocrlf=true`）和 Linux CI 各跑一次 `go test ./internal/prompts/...`，确认 `hashPolicy` 结果一致。
+
 ## 手机工作区与画布触摸操作
 
 手机顶栏将余额及充值入口收进头像菜单，次要画布命令集中到操作菜单；头像及工具菜单支持短屏滚动。节点、素材库、任务和历史使用横向入口，展开内容避让底栏，两组底栏统一宽高与居中规则。画布支持触摸拖动节点、空白处长按 500ms 新增；移动超过 8px、第二根手指或取消事件会取消长按，双指仍用于画布平移缩放。设置、工作台和后台补充窄屏滚动及触摸热区，Agent 浮窗预留画布底栏空间。

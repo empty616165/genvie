@@ -52,6 +52,9 @@ func loadPolicy(path string) (Policy, error) {
 }
 
 func parsePolicyDocument(raw string) (string, int, string, error) {
+	// 策略正文哈希必须与检出平台无关：同一份合同在 CRLF 检出下若算出不同 Hash，
+	// 冻结校验会把仍在运行的会话误判为「策略已变更」。
+	raw = strings.ReplaceAll(raw, "\r\n", "\n")
 	raw = strings.TrimSpace(raw)
 	lines := strings.Split(raw, "\n")
 	if len(lines) < 4 || strings.TrimSpace(lines[0]) != "---" {
