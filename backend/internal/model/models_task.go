@@ -6,6 +6,10 @@ import (
 	"gorm.io/gorm"
 )
 
+func (status TaskStatus) IsTerminal() bool {
+	return status == TaskStatusSucceeded || status == TaskStatusFailed || status == TaskStatusCancelled
+}
+
 type Task struct {
 	// Only EnsureCloudAgent sets this after creating the execution in the same
 	// transaction. Ordinary task saves must not reset it from a stale snapshot.
@@ -68,6 +72,20 @@ type Task struct {
 	CreatedAt         time.Time  `json:"createdAt" gorm:"index:idx_tasks_user_created,priority:2;index:idx_tasks_status_created,priority:2;index:idx_tasks_claim,priority:3;index:idx_tasks_user_project_created,priority:3"`
 	CreatedAtEpoch    int64      `json:"-" gorm:"index:idx_tasks_created_epoch"`
 	UpdatedAt         time.Time  `json:"updatedAt"`
+
+	ResourceReferencesIndexed bool                    `json:"-" gorm:"<-:create;not null;default:false"`
+	ResourceReferences        []TaskResourceReference `json:"-" gorm:"foreignKey:TaskID;constraint:OnDelete:CASCADE"`
+}
+
+const (
+	TaskResourceInput  = "input"
+	TaskResourceResult = "result"
+)
+
+type TaskResourceReference struct {
+	TaskID     string `gorm:"primaryKey;size:36;index:idx_task_resource_lookup,priority:2"`
+	ResourceID string `gorm:"primaryKey;size:36;index:idx_task_resource_lookup,priority:1"`
+	Role       string `gorm:"primaryKey;size:8"`
 }
 
 func (t *Task) BeforeCreate(tx *gorm.DB) error {

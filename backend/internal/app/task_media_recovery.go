@@ -27,7 +27,9 @@ type mediaCheckpoint struct {
 	LastManualAt   time.Time             `json:"lastManualAt"`
 	// RefundedBilling 是管理员恢复已退款订单时的计费决定：charge 补扣，waive 免除。
 	// 为空时，已退款订单交付成功后也不会自动补扣。
-	RefundedBilling string `json:"refundedBilling,omitempty"`
+	RefundedBilling   string                `json:"refundedBilling,omitempty"`
+	ImageGridPrepared bool                  `json:"imageGridPrepared,omitempty"`
+	SourceImages      []mediaCheckpointItem `json:"sourceImages,omitempty"`
 }
 
 const (
@@ -36,10 +38,12 @@ const (
 )
 
 type mediaCheckpointItem struct {
-	Reference  protocol.MediaReference `json:"reference"`
-	TempName   string                  `json:"tempName,omitempty"`
-	MIMEType   string                  `json:"mimeType,omitempty"`
-	ResourceID string                  `json:"resourceId,omitempty"`
+	Reference     protocol.MediaReference `json:"reference"`
+	TempName      string                  `json:"tempName,omitempty"`
+	MIMEType      string                  `json:"mimeType,omitempty"`
+	ResourceID    string                  `json:"resourceId,omitempty"`
+	ImageGridCrop *mediaImageGridCrop     `json:"imageGridCrop,omitempty"`
+	ContentSHA256 string                  `json:"contentSha256,omitempty"`
 }
 
 type mediaRecoveryError struct {
@@ -138,7 +142,7 @@ func recoverProtocolMedia(ctx context.Context, config providerConfig, mode strin
 		if len(reference.URL) > 16_384 {
 			return nil, true, &mediaRecoveryError{stage: "checkpoint", cause: errors.New("上游媒体地址过长")}
 		}
-		item := mediaCheckpointItem{Reference: protocol.MediaReference{URL: reference.URL, MIMEType: reference.MIMEType, Name: reference.Name, Order: reference.Order, Metadata: reference.Metadata}}
+		item := mediaCheckpointItem{Reference: checkpointMediaReference(reference)}
 		// Inline bytes are staged, never stored as a large base64 DB checkpoint.
 		if reference.DataURL != "" {
 			mimeType, data, decodeErr := decodeProviderDataURL(reference.DataURL)
@@ -201,6 +205,10 @@ func (s *Service) materializeTaskMedia(ctx context.Context, task *model.Task, co
 	if _, err := s.mediaTaskProject(task); err != nil {
 		return nil, &mediaRecoveryError{stage: "register", cause: err}
 	}
+	if err := s.prepareTaskImageGrids(ctx, task, config, checkpoint); err != nil {
+		return nil, err
+	}
+	var gridImageCache *mediaImageGridCache
 	items := make([]interface{}, 0, len(checkpoint.Items))
 	for index := range checkpoint.Items {
 		item := &checkpoint.Items[index]
@@ -212,6 +220,11 @@ func (s *Service) materializeTaskMedia(ctx context.Context, task *model.Task, co
 			return nil, &mediaRecoveryError{stage: "register", retryable: true, cause: err}
 		}
 		if resource == nil || resource.Status != model.ResourceStatusReady {
+			if item.ImageGridCrop != nil {
+				if err := s.stageTaskImageGridTile(ctx, task, checkpoint, item, &gridImageCache); err != nil {
+					return nil, err
+				}
+			}
 			path := s.mediaTempPath(item.TempName)
 			info, statErr := os.Lstat(path)
 			if path == "" || statErr != nil || !info.Mode().IsRegular() {
@@ -274,9 +287,7 @@ func (s *Service) materializeTaskMedia(ctx context.Context, task *model.Task, co
 		}
 		url := resourceFileURL(resource.ID)
 		output := map[string]interface{}{"dataUrl": url, "url": url, "resourceId": resource.ID, "storageKey": "resource:" + resource.ID, "mimeType": resource.MimeType, "bytes": resource.Size, "width": resource.Width, "height": resource.Height, "durationMs": resource.DurationMs}
-		if len(item.Reference.Metadata) > 0 {
-			output["metadata"] = item.Reference.Metadata
-		}
+		appendImageGridResultMetadata(output, *item, checkpoint)
 		if item.Reference.Name != "" {
 			output["name"] = item.Reference.Name
 		}
@@ -285,6 +296,9 @@ func (s *Service) materializeTaskMedia(ctx context.Context, task *model.Task, co
 	result = map[string]interface{}{"mode": checkpoint.Mode}
 	if checkpoint.Mode == "image" {
 		result["images"] = items
+		if len(checkpoint.SourceImages) > 0 {
+			result["sourceImages"] = checkpointImageGridSources(checkpoint)
+		}
 	} else if checkpoint.Mode == "audio" {
 		result["audios"] = items
 		// Keep the legacy singular field for clients that render one audio result.
@@ -381,45 +395,7 @@ func (s *Service) RecoverTaskMedia(userID, id string) (*model.Task, error) {
 	if _, err := s.mediaTaskProject(task); err != nil {
 		return nil, err
 	}
-	if err := s.taskBilling().CheckRetryEligibility(task.BillingOrderID); err != nil && !errors.Is(err, errTaskBillingReview) {
-		return nil, err
-	}
-	// Never silently restore a refunded order (the old video recovery does that).
-	if task.BillingOrderID != "" {
-		order, err := s.repo.BillingOrder(task.BillingOrderID)
-		if err != nil {
-			return nil, err
-		}
-		if order.UserID != task.UserID || order.TaskID != task.ID {
-			return nil, BadAuthRequest("任务与计费订单归属不一致")
-		}
-		if order.Status == model.BillingStatusRefunded {
-			return nil, BadAuthRequest("原任务已退款，请联系管理员处理作品，不会自动重新扣费")
-		}
-	}
-	checkpoint, err := s.decodeMediaCheckpoint(task)
-	if err != nil {
-		return nil, err
-	}
-	if checkpoint.ManualAttempts >= 3 {
-		return nil, BadAuthRequest("已达到重试保存上限，请联系管理员核对渠道结果")
-	}
-	if time.Since(checkpoint.LastManualAt) < time.Minute {
-		return nil, BadAuthRequest("请稍后再试，重试保存间隔至少一分钟")
-	}
-	checkpoint.ManualAttempts++
-	checkpoint.LastManualAt = time.Now()
-	// Manual recovery is one attempt, not another full automatic retry budget.
-	checkpoint.Attempts = len(mediaRecoveryDelays)
-	data, err := json.Marshal(checkpoint)
-	if err != nil {
-		return nil, err
-	}
-	encrypted, err := s.encryptSettingSecret(string(data))
-	if err != nil {
-		return nil, err
-	}
-	if err := s.repo.RequeueTaskMediaRecovery(task, encrypted); err != nil {
+	if err := s.requeueManualTaskMedia(s.repo, task); err != nil {
 		if errors.Is(err, repository.ErrTaskStateConflict) {
 			if latest, readErr := s.repo.TaskForUser(userID, task.ID); readErr == nil && (latest.Status == model.TaskStatusQueued || latest.Status == model.TaskStatusRunning || latest.Status == model.TaskStatusSucceeded) {
 				return taskForOutput(*latest), nil
@@ -427,11 +403,52 @@ func (s *Service) RecoverTaskMedia(userID, id string) (*model.Task, error) {
 		}
 		return nil, err
 	}
+	s.wakeTaskDispatcher()
 	next, err := s.repo.TaskForUser(userID, task.ID)
 	if err != nil {
 		return nil, err
 	}
 	return taskForOutput(*next), nil
+}
+
+// 任务中心和短剧共用人工保存额度。短剧在同一事务内恢复作业与媒体槽位。
+func (s *Service) requeueManualTaskMedia(repo *repository.Repository, task *model.Task) error {
+	// Never silently restore a refunded order (the old video recovery does that).
+	if task.BillingOrderID != "" {
+		order, err := repo.BillingOrder(task.BillingOrderID)
+		if err != nil {
+			return err
+		}
+		if order.UserID != task.UserID || order.TaskID != task.ID {
+			return BadAuthRequest("任务与计费订单归属不一致")
+		}
+		if order.Status == model.BillingStatusRefunded {
+			return BadAuthRequest("原任务已退款，请联系管理员处理作品，不会自动重新扣费")
+		}
+	}
+	checkpoint, err := s.decodeMediaCheckpoint(task)
+	if err != nil {
+		return err
+	}
+	if checkpoint.ManualAttempts >= 3 {
+		return BadAuthRequest("已达到重试保存上限，请联系管理员核对渠道结果")
+	}
+	if time.Since(checkpoint.LastManualAt) < time.Minute {
+		return BadAuthRequest("请稍后再试，重试保存间隔至少一分钟")
+	}
+	checkpoint.ManualAttempts++
+	checkpoint.LastManualAt = time.Now()
+	// Manual recovery is one attempt, not another full automatic retry budget.
+	checkpoint.Attempts = len(mediaRecoveryDelays)
+	data, err := json.Marshal(checkpoint)
+	if err != nil {
+		return err
+	}
+	encrypted, err := s.encryptSettingSecret(string(data))
+	if err != nil {
+		return err
+	}
+	return repo.RequeueTaskMediaRecovery(task, encrypted)
 }
 
 // AdminRecoverTaskMedia 由管理员把“作品已生成但保存失败”的任务重新排队保存。

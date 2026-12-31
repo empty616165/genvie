@@ -18,6 +18,7 @@ type ModelCapabilityConfig struct {
 	Text           *TextCapabilityConfig    `json:"text,omitempty"`
 	Image          *ImageCapabilityConfig   `json:"image,omitempty"`
 	Video          *VideoCapabilityConfig   `json:"video,omitempty"`
+	Audio          *AudioCapabilityConfig   `json:"audio,omitempty"`
 }
 
 type TextCapabilityConfig struct {
@@ -43,11 +44,14 @@ type TextReferenceConfig struct {
 }
 
 type ImageCapabilityConfig struct {
-	Parameters []protocolcontract.ImageParameter `json:"parameters"`
-	References ImageReferenceConfig              `json:"references"`
-	Size       ImageSizeConfig                   `json:"size"`
-	Resolution ImageResolutionConfig             `json:"resolution"`
-	Quality    ImageQualityConfig                `json:"quality"`
+	Parameters         []protocolcontract.ImageParameter `json:"parameters"`
+	References         ImageReferenceConfig              `json:"references"`
+	Size               ImageSizeConfig                   `json:"size"`
+	Resolution         ImageResolutionConfig             `json:"resolution"`
+	Quality            ImageQualityConfig                `json:"quality"`
+	Interactions       ParameterSupport                  `json:"interactions,omitempty"`
+	LayeredGeneration  ImageLayeringCapabilityConfig     `json:"layeredGeneration,omitempty"`
+	LayerDecomposition ImageLayeringCapabilityConfig     `json:"layerDecomposition,omitempty"`
 	// ResolutionUsesQuality is reserved for protocols whose documented quality
 	// values are actually resolution tiers (for example Gemini imageSize).
 	ResolutionUsesQuality bool               `json:"resolutionUsesQuality,omitempty"`
@@ -57,11 +61,26 @@ type ImageCapabilityConfig struct {
 	MaxOutputs            int                `json:"maxOutputs"`
 }
 
+// ImageLayeringCapabilityConfig exposes prompt-driven raster layer output only on
+// channel models whose provider and billing configuration have been verified.
+type ImageLayeringCapabilityConfig struct {
+	Supported     bool `json:"supported"`
+	MinLayers     int  `json:"minLayers"`
+	MaxLayers     int  `json:"maxLayers"`
+	DefaultLayers int  `json:"defaultLayers"`
+}
+
 type ImageReferenceConfig struct {
-	PromptMaxChars int   `json:"promptMaxChars"`
-	MaxImages      int   `json:"maxImages"`
-	MaxImageBytes  int64 `json:"maxImageBytes"`
-	MaskSupported  bool  `json:"maskSupported"`
+	PromptMaxChars      int     `json:"promptMaxChars"`
+	MaxImages           int     `json:"maxImages"`
+	MaxImageBytes       int64   `json:"maxImageBytes"`
+	MinImageWidth       int     `json:"minImageWidth,omitempty"`
+	MinImageHeight      int     `json:"minImageHeight,omitempty"`
+	MaxImageWidth       int     `json:"maxImageWidth,omitempty"`
+	MaxImageHeight      int     `json:"maxImageHeight,omitempty"`
+	MinImageAspectRatio float64 `json:"minImageAspectRatio,omitempty"`
+	MaxImageAspectRatio float64 `json:"maxImageAspectRatio,omitempty"`
+	MaskSupported       bool    `json:"maskSupported"`
 }
 
 type ImageSizeConfig struct {
@@ -103,6 +122,7 @@ type VideoCapabilityConfig struct {
 	providerModel     string
 	referenceContract *protocolcontract.VideoReferenceContract
 	attachmentsOnly   bool
+	Combinations      []VideoCombination                         `json:"combinations,omitempty"`
 	References        VideoReferenceConfig                       `json:"references"`
 	Duration          VideoDurationConfig                        `json:"duration"`
 	DurationSupported *bool                                      `json:"durationSupported,omitempty"`
@@ -134,6 +154,10 @@ func (video *VideoCapabilityConfig) maxImagesFor(operation string) int {
 }
 
 const (
+	ImageOperationLayeredGeneration = "layered_generation"
+	ImageOperationDecomposition     = "layer_decomposition"
+	ImageOptionLayerCount           = "layerCount"
+
 	VideoProcessingFPSKeepSource = "keep_source"
 	VideoProcessingFPSUserSelect = "user_select"
 	// 轮询上限固定 1 小时，按大模型画质增强 RTF≈20 估算，源视频默认不超过 180 秒。
@@ -163,16 +187,22 @@ type VideoScreenSpecConfig struct {
 }
 
 type VideoReferenceConfig struct {
-	PromptMaxChars        int   `json:"promptMaxChars"`
-	MinImages             int   `json:"minImages"`
-	MaxImages             int   `json:"maxImages"`
-	MaxImageBytes         int64 `json:"maxImageBytes"`
-	MaxVideos             int   `json:"maxVideos"`
-	MaxVideoBytes         int64 `json:"maxVideoBytes"`
-	MaxTotalVideoDuration *int  `json:"maxTotalVideoDurationSeconds,omitempty"`
-	MaxAudios             int   `json:"maxAudios"`
-	MaxAudioBytes         int64 `json:"maxAudioBytes"`
-	MaxTotalAudioDuration *int  `json:"maxTotalAudioDurationSeconds,omitempty"`
+	PromptMaxChars        int     `json:"promptMaxChars"`
+	MinImages             int     `json:"minImages"`
+	MaxImages             int     `json:"maxImages"`
+	MaxImageBytes         int64   `json:"maxImageBytes"`
+	MinImageWidth         int     `json:"minImageWidth,omitempty"`
+	MinImageHeight        int     `json:"minImageHeight,omitempty"`
+	MaxImageWidth         int     `json:"maxImageWidth,omitempty"`
+	MaxImageHeight        int     `json:"maxImageHeight,omitempty"`
+	MinImageAspectRatio   float64 `json:"minImageAspectRatio,omitempty"`
+	MaxImageAspectRatio   float64 `json:"maxImageAspectRatio,omitempty"`
+	MaxVideos             int     `json:"maxVideos"`
+	MaxVideoBytes         int64   `json:"maxVideoBytes"`
+	MaxTotalVideoDuration *int    `json:"maxTotalVideoDurationSeconds,omitempty"`
+	MaxAudios             int     `json:"maxAudios"`
+	MaxAudioBytes         int64   `json:"maxAudioBytes"`
+	MaxTotalAudioDuration *int    `json:"maxTotalAudioDurationSeconds,omitempty"`
 }
 
 // DefaultVideoPromptMaxChars 是普通视频模型提示词字符数的默认上限。
@@ -322,6 +352,8 @@ func NormalizeModelCapabilityConfigForModel(capability string, protocol string, 
 			image.ResolutionUsesQuality = strings.TrimSpace(protocol) == string(model.ChannelInterfaceGeminiImage)
 			fillMissingImageSizePresets(&image, protocol)
 		}
+		normalizeImageLayeringCapabilityBounds(&image.LayeredGeneration)
+		normalizeImageLayeringCapabilityBounds(&image.LayerDecomposition)
 		value := &ModelCapabilityConfig{Version: 1, MediaTransport: transport, Image: &image}
 		if err := validateImageCapabilityConfig(value.Image); err != nil {
 			return nil, err
@@ -384,6 +416,15 @@ func NormalizeModelCapabilityConfigForModel(capability string, protocol string, 
 		return nil, err
 	}
 	return value, nil
+}
+
+func normalizeImageLayeringCapabilityBounds(value *ImageLayeringCapabilityConfig) {
+	if value == nil || !value.Supported {
+		return
+	}
+	value.MinLayers = max(3, value.MinLayers)
+	value.MaxLayers = min(6, max(value.MinLayers, value.MaxLayers))
+	value.DefaultLayers = min(value.MaxLayers, max(value.MinLayers, value.DefaultLayers))
 }
 
 func validateDeclaredVideoProfile(video *VideoCapabilityConfig, metadata protocolcontract.Metadata, modelName string) error {
@@ -545,8 +586,23 @@ func applyModelSpecificVideoCapability(profile *VideoCapabilityConfig, protocol 
 // 渠道模型能力参数是唯一事实来源，前台模型供应线路直接引用该规格。
 func CapabilitySpecFromModelCapabilityConfig(config *ModelCapabilityConfig, capability string) (CapabilitySpec, error) {
 	spec := CapabilitySpec{Version: 1, Capability: capability, Inputs: map[string]InputConstraint{}, Options: map[string]OptionConstraint{}}
-	// 音频模型当前没有可编辑的渠道能力 JSON，使用空能力规格表示“无额外路由约束”。
+	// 音频模型未配置专用能力 JSON 时使用空能力规格表示“无额外路由约束”；已配置时投影声明的音频参数边界。
 	if capability == "audio" {
+		if config != nil && config.Audio != nil {
+			audio := config.Audio
+			spec.PromptMaxChars = audio.PromptMaxChars
+			spec.PromptLengthUnit = audio.PromptLengthUnit
+			spec.RequiredOptions = append([]string(nil), audio.RequiredOptions...)
+			spec.InstructionsMaxChars = audio.InstructionsMaxChars
+			spec.LyricsMaxChars = audio.LyricsMaxChars
+			spec.Operations = append([]string(nil), audio.Operations...)
+			for name, constraint := range audio.Inputs {
+				spec.Inputs[name] = constraint
+			}
+			for name, constraint := range audio.Options {
+				spec.Options[name] = constraint
+			}
+		}
 		return spec, nil
 	}
 	if config == nil {
@@ -598,9 +654,15 @@ func CapabilitySpecFromModelCapabilityConfig(config *ModelCapabilityConfig, capa
 			spec.Options["transparentBackground"] = boolValues(false)
 		}
 		spec.Options["count"] = numericRange(1, float64(image.MaxOutputs), 1)
+		if image.LayeredGeneration.Supported {
+			spec.Operations = append(spec.Operations, "image", ImageOperationLayeredGeneration)
+		}
 		if image.Parameters != nil {
 			spec.Options = imageParameterConstraints(image.Parameters)
 			spec.ImageParameters = publicImageParameters(image.Parameters)
+		}
+		if image.LayeredGeneration.Supported {
+			spec.Options[ImageOptionLayerCount] = numericRange(float64(image.LayeredGeneration.MinLayers), float64(image.LayeredGeneration.MaxLayers), 1)
 		}
 	case "video":
 		if config.Video == nil {
@@ -608,6 +670,10 @@ func CapabilitySpecFromModelCapabilityConfig(config *ModelCapabilityConfig, capa
 		}
 		video := config.Video
 		spec.Operations = append([]string(nil), video.Operations...)
+		if len(video.Combinations) > 0 {
+			spec.Combinations = append([]VideoCombination(nil), video.Combinations...)
+			spec.DefaultVideoResolution = video.DefaultResolution
+		}
 		addInputConstraint(spec.Inputs, "image", video.References.MinImages, video.References.MaxImages)
 		addInputConstraint(spec.Inputs, "video", 0, video.References.MaxVideos)
 		addInputConstraint(spec.Inputs, "audio", 0, video.References.MaxAudios)

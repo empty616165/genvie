@@ -202,7 +202,7 @@ func videoChannel(db *gorm.DB, id int) (*model.Channel, videoSource, error) {
 			}
 		}
 	}
-	return nil, videoSource{}, errors.New("请选择宇熙或 Bobby 的单密钥影策视频渠道")
+	return nil, videoSource{}, errors.New("请选择宇熙或 Bobby 的单密钥造境视频渠道")
 }
 
 func videoRevision(channel *model.Channel, catalog []videoCatalogRow, metadata map[string]videoMetadata) string {

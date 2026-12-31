@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"fmt"
 	"time"
 
 	"yingce/backend/internal/model"
@@ -23,43 +24,25 @@ func (r *Repository) UpsertResourceOffloadJob(job *model.ResourceOffloadJob) err
 }
 
 func (r *Repository) ClaimNextResourceOffloadJob(owner string, leaseDuration time.Duration) (*model.ResourceOffloadJob, error) {
-	var job model.ResourceOffloadJob
+	const available = "(status = ? OR (status = ? AND (lease_expires_at IS NULL OR lease_expires_at <= ?))) AND next_attempt_at <= ?"
 	now := time.Now()
-	err := r.db.Transaction(func(tx *gorm.DB) error {
-		available := "(status = ? OR (status = ? AND (lease_expires_at IS NULL OR lease_expires_at <= ?))) AND next_attempt_at <= ?"
-		query := tx.Where(available, model.ResourceOffloadStatusPending, model.ResourceOffloadStatusProcessing, now, now).
-			Order("next_attempt_at asc, created_at asc").Limit(1)
-		if r.Dialect() == "postgres" {
-			query = query.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"})
-		}
-		result := query.Find(&job)
-		if result.Error != nil || result.RowsAffected == 0 {
-			return result.Error
-		}
-		claim := tx.Model(&model.ResourceOffloadJob{}).Where("id = ?", job.ID)
-		if r.Dialect() != "postgres" {
-			claim = claim.Where(available, model.ResourceOffloadStatusPending, model.ResourceOffloadStatusProcessing, now, now)
-		}
-		updated := claim.Updates(map[string]any{
-			"status":           model.ResourceOffloadStatusProcessing,
-			"attempts":         gorm.Expr("attempts + ?", 1),
-			"lease_owner":      owner,
-			"lease_expires_at": now.Add(leaseDuration),
-			"updated_at":       now,
+	job := &model.ResourceOffloadJob{}
+	claimed, err := claimNextRow(r, job, func(job *model.ResourceOffloadJob) string { return job.ID }, now, available,
+		[]any{model.ResourceOffloadStatusPending, model.ResourceOffloadStatusProcessing, now, now},
+		"next_attempt_at asc, created_at asc",
+		func(now time.Time) map[string]any {
+			return map[string]any{
+				"status":           model.ResourceOffloadStatusProcessing,
+				"attempts":         gorm.Expr("attempts + ?", 1),
+				"lease_owner":      owner,
+				"lease_expires_at": now.Add(leaseDuration),
+				"updated_at":       now,
+			}
 		})
-		if updated.Error != nil {
-			return updated.Error
-		}
-		if updated.RowsAffected == 0 {
-			job = model.ResourceOffloadJob{}
-			return nil
-		}
-		return tx.First(&job, "id = ?", job.ID).Error
-	})
-	if err != nil || job.ID == "" {
-		return nil, err
+	if err != nil {
+		return nil, fmt.Errorf("领取资源补传作业失败：%w", err)
 	}
-	return &job, nil
+	return claimed, nil
 }
 
 func (r *Repository) RetryResourceOffloadJob(id, owner, code, message string, nextAttemptAt time.Time) error {
@@ -85,6 +68,7 @@ func (r *Repository) FinishResourceOffloadJob(id, owner string, status model.Res
 func (r *Repository) SwitchResourceToObjectStorage(job *model.ResourceOffloadJob, etag string) (bool, error) {
 	result := r.db.Model(&model.Resource{}).
 		Where("id = ? AND user_id = ? AND provider = ? AND object_key = ? AND status = ?", job.ResourceID, job.UserID, "local", job.LocalObjectKey, model.ResourceStatusReady).
+		Where("COALESCE(object_id, '') = ''").
 		Updates(map[string]any{
 			"provider": job.TargetProvider, "endpoint": job.TargetEndpoint, "bucket": job.TargetBucket,
 			"storage_setting_id": job.TargetStorageSettingID, "object_key": job.TargetObjectKey, "e_tag": etag,
@@ -171,5 +155,8 @@ func (r *Repository) ExpediteResourceOffloadJobs(provider, endpoint, bucket stri
 func (r *Repository) LocalObjectReferenced(objectKey string) (bool, error) {
 	var count int64
 	err := r.db.Model(&model.Resource{}).Where("COALESCE(provider, '') IN ? AND object_key = ?", []string{"", "local"}, objectKey).Count(&count).Error
+	if err == nil && count == 0 && r.db.Migrator().HasTable(&model.ResourceObject{}) {
+		err = r.db.Model(&model.ResourceObject{}).Where("COALESCE(provider, '') IN ? AND object_key = ? AND status <> ?", []string{"", "local"}, objectKey, "deleted").Count(&count).Error
+	}
 	return count > 0, err
 }

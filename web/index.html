@@ -3,6 +3,10 @@
     <head>
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <!-- 这一段由后端按后台「站点及外观」渲染后替换（见 backend/internal/handler/site_index.go）。
+             搜索引擎爬虫不执行前端 JS，所以标题、描述、OG、canonical 和图标必须出现在静态 HTML 里；
+             块内保留的是内置「造境」默认值，用于后端不可用或直接预览 dist 时的降级。 -->
+        <!--site-metadata:start-->
         <meta name="description" content="造境，面向 AI 影视与短剧创作的工作台。" />
         <meta name="robots" content="index,follow" />
         <meta property="og:type" content="website" />
@@ -18,6 +22,7 @@
              空 data URL 只是为了不让浏览器去请求 /favicon.ico（那会是一条 404）。 -->
         <link rel="icon" href="data:," />
         <title>造境</title>
+        <!--site-metadata:end-->
         <style>
             /* Fix layer order before production chunks can register utilities ahead of base. */
             @layer theme, base, components, utilities;

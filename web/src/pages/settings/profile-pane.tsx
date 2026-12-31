@@ -25,6 +25,7 @@ import { Switch } from "@/components/ui/base/switch";
 import { useUserStore } from "@/stores/use-user-store";
 import { profileAvatarError, profilePasswordError, profileReauthReady, profileSecondsRemaining } from "./profile-validation";
 import "./profile-pane.css";
+import { ProfilePhone } from "./profile-phone";
 
 type PasswordFields = { currentPassword: string; newPassword: string; confirmPassword: string };
 type EmailFields = { currentPassword: string; email: string; emailCode: string };
@@ -312,24 +313,25 @@ export function ProfilePane() {
                 </Callout>
             ) : profile ? (
                 <div className="profile-sections">
-                    <section className="profile-overview" aria-labelledby="profile-avatar-title">
-                        <div className="profile-overview-heading">
-                            <h3 id="profile-avatar-title">{t("account.settings.profile.avatarTitle")}</h3>
-                            <p>{t("account.settings.profile.avatarDescription")}</p>
-                        </div>
-                        <div className="profile-overview-main">
-                            <UserAvatar user={profile.user} className="profile-avatar-preview" />
-                            <div className="profile-overview-identity">
-                                <strong>{profile.user.displayName || profile.user.username}</strong>
-                                <span>{t("account.settings.profile.account", { username: profile.user.username })}</span>
+                    <div className="profile-summary">
+                        <section className="profile-overview" aria-labelledby="profile-avatar-title">
+                            <div className="profile-overview-heading">
+                                <h3 id="profile-avatar-title">{t("account.settings.profile.avatarTitle")}</h3>
+                                <p>{t("account.settings.profile.avatarDescription")}</p>
                             </div>
-                            <Button type="primary" icon={<ImagePlus className="size-4" />} disabled={!!pending} onClick={openAvatarDialog}>
-                                {t("account.settings.profile.changeAvatar")}
-                            </Button>
-                        </div>
-                    </section>
-
-                    <PersonalSpaceCreditOverview />
+                            <div className="profile-overview-main">
+                                <UserAvatar user={profile.user} className="profile-avatar-preview" />
+                                <div className="profile-overview-identity">
+                                    <strong>{profile.user.displayName || profile.user.username}</strong>
+                                    <span>{t("account.settings.profile.account", { username: profile.user.username })}</span>
+                                </div>
+                                <Button type="primary" icon={<ImagePlus className="size-4" />} disabled={!!pending} onClick={openAvatarDialog}>
+                                    {t("account.settings.profile.changeAvatar")}
+                                </Button>
+                            </div>
+                        </section>
+                        <PersonalSpaceCreditOverview />
+                    </div>
 
                     {profile.wechatEnabled || profile.wechatBound ? (
                         <Callout
@@ -368,7 +370,9 @@ export function ProfilePane() {
                                 ? t("account.settings.profile.verified", { seconds: profileSecondsRemaining(Date.parse(profile.reauthenticatedUntil!), now) })
                                 : (profile.wechatEnabled && profile.wechatBound) || (profile.linuxdoEnabled && profile.linuxdoBound)
                                   ? t("auth.wechat.verifyHint")
-                                  : t("account.settings.profile.verifyUnavailable")}
+                                  : profile.user.role === "user" && !profile.user.identityProvider && (profile.user.phoneVerifiedAt || profile.user.emailVerifiedAt)
+                                    ? t("auth.login.reverifyCode")
+                                    : t("account.settings.profile.verifyUnavailable")}
                             {reauthResult === "error" && !reauthReady ? (
                                 <p className="profile-reauth-error" role="alert">
                                     {t("account.settings.profile.verifyFailed")}
@@ -447,6 +451,16 @@ export function ProfilePane() {
                             </Form>
                         </section>
 
+                        <ProfilePhone
+                            key={profile.user.id}
+                            profile={profile}
+                            onSaved={(user) => {
+                                if (useUserStore.getState().user?.id !== user.id) return;
+                                useUserStore.getState().setUser(user);
+                                queryClient.setQueryData<UserProfile>(queryKey, (old) => (old ? { ...old, user } : old));
+                                void profileQuery.refetch();
+                            }}
+                        />
                         <section className="profile-security-card" aria-labelledby="profile-email-title">
                             <div className="profile-card-heading">
                                 <span className="profile-card-icon">

@@ -257,7 +257,10 @@ export type CanvasMediaVersionMedia = Pick<
     "content" | "storageKey" | "previewContent" | "mimeType" | "bytes" | "durationMs" | "hasAudio" | "waveform" | "waveformVersion" | "naturalWidth" | "naturalHeight" | "videoPreview" | "imageRotation" | "assetId"
 >;
 
-export type CanvasMediaVersionGeneration = Pick<CanvasNodeMetadata, "prompt" | "model" | "producedModel" | "size" | "quality" | "seconds" | "references" | "taskId" | "taskDurationMs">;
+export type CanvasMediaVersionGeneration = Pick<CanvasNodeMetadata, "prompt" | "model" | "producedModel" | "size" | "quality" | "seconds" | "references" | "taskId" | "taskDurationMs"> & {
+    /** 仅记录已完成的版本。null 表示普通视频，缺失时可按原任务核实。 */
+    videoDraft?: { stage: "draft_ready"; sourceTaskId: string; resolution?: string } | { stage: "final_ready" } | null;
+};
 
 export type CanvasMediaVersion = {
     id: string;
@@ -370,7 +373,7 @@ export type CanvasNodeMetadata = {
     videoDraftMode?: boolean;
     /** 样片到成片的节点级流程状态。 */
     videoDraftStage?: "draft_generating" | "draft_ready" | "final_generating" | "final_ready";
-    /** 影策样片任务 ID，用于后续生成成片。 */
+    /** 造境样片任务 ID，用于后续生成成片。 */
     videoDraftSourceTaskId?: string;
     videoDraftResolution?: string;
     /** 正式版升级失败时保留样片并提示用户重试。 */
@@ -426,6 +429,8 @@ export type CanvasNodeMetadata = {
     batchUsesReferenceImages?: boolean;
     primaryImageId?: string;
     imageBatchExpanded?: boolean;
+    /** 后台为当前模型开启原生分层后，一次提示词返回一组从底到顶的 PNG 图层。 */
+    layeredGeneration?: { enabled: boolean; layerCount: number; layerDescriptions?: string[] };
     /** 拆层请求身份与画布展开位置分离，恢复任务时沿用同一结果消费流程。 */
     layerDecomposition?: { sourceNodeId: string; canvas?: { width: number; height: number } };
     /** 一次拆分从视觉规划起计时；刷新不续发尚未提交的拆图请求。 */
@@ -557,6 +562,15 @@ export type CanvasNodeMetadata = {
     taskUpdatedAt?: string;
     generationEffectKeys?: string[];
     generationOutputCount?: number;
+    imageGrid?: {
+        mode?: "detect-panels";
+        status?: "tile" | "not-detected";
+        rows?: number;
+        columns?: number;
+        index?: number;
+        notice?: string;
+    };
+    sourceGrid?: { resourceId: string; storageKey: string };
     agentGenerationContinuation?: {
         id: string;
         taskId: string;
@@ -651,6 +665,10 @@ export type CanvasNodeMetadata = {
         projectId?: string;
     };
     drawingId?: string;
+    /** 导入组的附属工程身份，撤销时只移除本组内容，素材记录独立保留。 */
+    transferGroup?: { nodeIds: string[]; sceneIds: string[]; clipIds: string[]; trackIds: string[]; createdTimeline?: boolean };
+    /** 导入副本的绘图快照随节点持久化，本机缓存缺失时仍可跨设备恢复。 */
+    drawingDocument?: import("@/lib/canvas/canvas-drawing-storage").CanvasDrawingSnapshot & { previewStorageKey?: string; generationRender?: { storageKey: string; pageId: string; width: number; height: number; mimeType: string; background: "white" } };
     drawingEngine?: "tldraw" | "excalidraw";
     drawingRevision?: number;
     drawingUpdatedAt?: string;
