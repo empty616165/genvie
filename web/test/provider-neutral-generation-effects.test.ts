@@ -27,6 +27,7 @@ function sharedBrowserHarness(gateFirstRead = false) {
     const firstRead = deferred<void>();
     let heldRead: (() => void) | undefined;
     let firstReadSeen = false;
+    let storageReads = 0;
     let lockRequests = 0;
     function reply(worker: Worker, id: number, value?: unknown) {
         worker.postMessage({ kind: "response", id, value });
@@ -47,6 +48,7 @@ function sharedBrowserHarness(gateFirstRead = false) {
             }
             const [name, value] = message.args as [string, unknown];
             if (message.action === "get") {
+                storageReads += 1;
                 const snapshot = values.get(name) ?? null;
                 if (gateFirstRead && !firstReadSeen) {
                     firstReadSeen = true;
@@ -94,6 +96,9 @@ function sharedBrowserHarness(gateFirstRead = false) {
     return {
         createRealm,
         firstRead: firstRead.promise,
+        get storageReads() {
+            return storageReads;
+        },
         get lockRequests() {
             return lockRequests;
         },

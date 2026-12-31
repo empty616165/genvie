@@ -4,20 +4,20 @@ import { readFileSync } from "node:fs";
 const readProjectFile = (relative: string) => readFileSync(new URL(`../${relative}`, import.meta.url), "utf8");
 
 // 首页标题、描述、OG 和图标由后端按后台「站点及外观」替换（见
-// backend/internal/handler/site_index.go）。静态 HTML 里的标记块有两个用途：
-// 给后端提供可替换的边界，以及后端不可用时回落内置品牌。搜索引擎不执行 JS，
-// 所以块内必须是真实可抓取的光栅图标，不能是空的 data URL。
+// backend/internal/handler/site_index.go）。静态 HTML 保留品牌中性的空图标，
+// 避免首屏闪出内置 Logo 或请求不存在的 /favicon.ico；前端解析外观后再写入真实图标。
+// 后端渲染给爬虫的元数据块仍使用可抓取的真实图标。
 describe("app icon bootstrap", () => {
     const indexHtml = readProjectFile("index.html");
     const appearanceStore = readProjectFile("src/stores/use-appearance-store.ts");
 
-    test("index.html declares crawlable default icons inside the metadata block", () => {
-        expect(indexHtml).not.toContain('href="data:,"');
+    test("index.html keeps a neutral placeholder icon inside the metadata block", () => {
+        expect(indexHtml).toContain('<link rel="icon" href="data:," />');
         expect(indexHtml).toContain("<!--site-metadata:start-->");
         expect(indexHtml).toContain("<!--site-metadata:end-->");
-        expect(indexHtml).toContain('<link rel="icon" href="/favicon.ico"');
-        expect(indexHtml).toContain('<link rel="icon" href="/favicon-32x32.png" type="image/png"');
-        expect(indexHtml).toContain('<link rel="apple-touch-icon" href="/apple-touch-icon.png" />');
+        expect(indexHtml).not.toContain('rel="icon" href="/favicon.ico"');
+        expect(indexHtml).not.toContain('rel="icon" href="/favicon-32x32.png"');
+        expect(indexHtml).not.toContain('rel="apple-touch-icon"');
     });
 
     test("the static default never points at the runtime brand logo", () => {
